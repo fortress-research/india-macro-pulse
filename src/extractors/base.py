@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any, Mapping, NotRequired, Sequence, TypedDict
@@ -171,3 +172,37 @@ def archive_bronze(
     out_path = out_dir / safe_name
     out_path.write_bytes(raw_bytes)
     return out_path
+
+
+def load_env_file(env_path: str | Path = ".env") -> dict[str, str]:
+    """
+    Lightweight .env loader (no extra dependency required).
+    Loads KEY=VALUE pairs into os.environ only when not already set in the environment.
+    """
+    path = Path(env_path)
+    loaded: dict[str, str] = {}
+    if not path.is_file():
+        return loaded
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key:
+            loaded[key] = val
+            os.environ.setdefault(key, val)
+    return loaded
+
+
+def recent_weekdays(count: int, *, end_date: dt.date | None = None) -> list[dt.date]:
+    """Return up to `count` recent Mon-Fri dates ending on or before `end_date` (newest first)."""
+    cur = end_date or dt.date.today()
+    days: list[dt.date] = []
+    while len(days) < count:
+        if cur.weekday() < 5:
+            days.append(cur)
+        cur -= dt.timedelta(days=1)
+    return days
+

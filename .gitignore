@@ -6,6 +6,7 @@ __pycache__/
 .ruff_cache/
 .venv/
 venv/
+.env
 
 # Local runtime data (rebuilt reproducibly via `make backfill` / `make daily`)
 data/macro.duckdb

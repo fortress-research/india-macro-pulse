@@ -1,0 +1,435 @@
+"""
+India Macro Pulse — Wave 1 Extractor: NSE Public Daily Archives + Pluggable Internal NSE Adapter
+Cleanly separated into two components:
+  (a) Public NSE Daily Archives (runs live now):
+      - FII/DII Daily Provisional Activity (https://www.nseindia.com/api/fiidiiTradeReact)
+      - Daily Block Deals aggregate (https://www.nseindia.com/api/block-deal)
+      - F&O Participant-wise Open Interest CSV (https://nsearchives.nseindia.com/content/nsccl/fao_participant_oi_{ddmmyyyy}.csv)
+      - MTF Margin Trading Report ZIP (https://nsearchives.nseindia.com/content/equities/mrg_trading_{ddmmyy}.zip)
+      Backfill is bounded to the last 30 trading days with polite request throttling; daily mode checks
+      the latest 5 weekdays to handle exchange holidays seamlessly.
+  (b) Pluggable Internal NSE Market-Data Connector Adapter (InternalNSEConnectorAdapter):
+      - Configured via `.env` (template in `.env.example`).
+      - If internal credentials are not configured, logs a clear WARNING and skips ONLY the internal
+        adapter without failing any public NSE downloads.
+"""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import io
+import logging
+import os
+import re
+import time
+import zipfile
+from typing import Any
+
+import requests
+
+from src.extractors.base import (
+    ExtractorBundle,
+    ObservationRecord,
+    build_session,
+    fetch_with_retry,
+    load_env_file,
+    recent_weekdays,
+)
+
+logger = logging.getLogger(__name__)
+
+NSE_FIIDII_URL = "https://www.nseindia.com/api/fiidiiTradeReact"
+NSE_BLOCK_DEAL_URL = "https://www.nseindia.com/api/block-deal"
+NSE_FO_OI_URL_TMPL = "https://nsearchives.nseindia.com/content/nsccl/fao_participant_oi_{ddmmyyyy}.csv"
+NSE_MTF_URL_TMPL = "https://nsearchives.nseindia.com/content/equities/mrg_trading_{ddmmyy}.zip"
+
+POLITE_DELAY_SECONDS = 0.4
+
+
+def _parse_nse_date(date_str: str) -> dt.date | None:
+    s = str(date_str).strip()
+    for fmt in ("%d-%b-%Y", "%d-%B-%Y", "%b %d, %Y", "%d-%m-%Y", "%Y-%m-%d"):
+        try:
+            return dt.datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    s = str(val).replace(",", "").strip()
+    if not s or s in {"-", "NA", "N/A"}:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+# =============================================================================
+# (a) Public NSE Daily Archives
+# =============================================================================
+
+def _extract_public_fiidii(session: requests.Session) -> ExtractorBundle:
+    resp = fetch_with_retry(
+        NSE_FIIDII_URL,
+        headers={"Referer": "https://www.nseindia.com/"},
+        session=session,
+        timeout=25,
+    )
+    payload = resp.json()
+    if not isinstance(payload, list) or not payload:
+        raise ValueError("NSE FII/DII endpoint returned empty or unexpected JSON")
+
+    records: list[ObservationRecord] = []
+    latest_date: dt.date | None = None
+    for row in payload:
+        cat = str(row.get("category") or "").upper()
+        obs_date = _parse_nse_date(str(row.get("date") or ""))
+        if not obs_date:
+            continue
+        latest_date = obs_date
+        prefix = "NSE_DII" if "DII" in cat else "NSE_FII" if "FII" in cat or "FPI" in cat else None
+        if not prefix:
+            continue
+        for field, suffix in (("buyValue", "BUY_CR"), ("sellValue", "SELL_CR"), ("netValue", "NET_CR")):
+            val = _parse_float(row.get(field))
+            if val is not None:
+                records.append(
+                    {
+                        "series_id": f"{prefix}_{suffix}",
+                        "obs_date": obs_date,
+                        "value": val,
+                        "base_year": "NA",
+                    }
+                )
+
+    if not records:
+        raise ValueError("NSE FII/DII payload contained zero parseable rows")
+    tag = (latest_date or dt.date.today()).isoformat()
+    return {
+        "filename": f"nse_fiidii_{tag}.json",
+        "raw_bytes": resp.content,
+        "native_freq": "D",
+        "records": records,
+        "source_url": NSE_FIIDII_URL,
+    }
+
+
+def _extract_public_block_deals(session: requests.Session) -> ExtractorBundle:
+    resp = fetch_with_retry(
+        NSE_BLOCK_DEAL_URL,
+        headers={"Referer": "https://www.nseindia.com/"},
+        session=session,
+        timeout=25,
+    )
+    payload = resp.json()
+    ts_str = str(payload.get("timestamp") or "")
+    m_date = re.match(r"^(\d{2}-[A-Za-z]{3}-\d{4})", ts_str)
+    obs_date = _parse_nse_date(m_date.group(1)) if m_date else dt.date.today()
+
+    deals = payload.get("data") or []
+    total_val_inr = 0.0
+    for d in deals:
+        v = _parse_float(d.get("totalTradedValue"))
+        if v is not None:
+            total_val_inr += v
+
+    records: list[ObservationRecord] = [
+        {
+            "series_id": "NSE_BLOCK_DEALS_VAL_CR",
+            "obs_date": obs_date,
+            "value": round(total_val_inr / 1e7, 4),
+            "base_year": "NA",
+        },
+        {
+            "series_id": "NSE_BLOCK_DEALS_COUNT",
+            "obs_date": obs_date,
+            "value": float(len(deals)),
+            "base_year": "NA",
+        },
+    ]
+    return {
+        "filename": f"nse_block_deals_{obs_date.isoformat()}.json",
+        "raw_bytes": resp.content,
+        "native_freq": "D",
+        "records": records,
+        "source_url": NSE_BLOCK_DEAL_URL,
+    }
+
+
+def _parse_fo_participant_oi_csv(raw_bytes: bytes, fallback_date: dt.date) -> list[ObservationRecord]:
+    text = raw_bytes.decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    if len(lines) < 3:
+        return []
+
+    obs_date = fallback_date
+    m_dt = re.search(r"as on\s+([A-Za-z]+\s+\d{1,2},\s*\d{4})", lines[0], re.I)
+    if m_dt:
+        parsed = _parse_nse_date(m_dt.group(1))
+        if parsed:
+            obs_date = parsed
+
+    reader = csv.DictReader(io.StringIO("\n".join(lines[1:])))
+    records: list[ObservationRecord] = []
+    for row in reader:
+        cleaned = {str(k).strip(): str(v).strip() for k, v in row.items() if k is not None}
+        client = cleaned.get("Client Type", "").upper()
+        if client not in {"CLIENT", "DII", "FII", "PRO"}:
+            continue
+        fut_idx_l = _parse_float(cleaned.get("Future Index Long"))
+        fut_idx_s = _parse_float(cleaned.get("Future Index Short"))
+        fut_stk_l = _parse_float(cleaned.get("Future Stock Long"))
+        fut_stk_s = _parse_float(cleaned.get("Future Stock Short"))
+        tot_l = _parse_float(cleaned.get("Total Long Contracts"))
+        tot_s = _parse_float(cleaned.get("Total Short Contracts"))
+
+        if fut_idx_l is not None and fut_idx_s is not None:
+            records.append(
+                {
+                    "series_id": f"NSE_FO_OI_{client}_IDX_FUT_NET",
+                    "obs_date": obs_date,
+                    "value": fut_idx_l - fut_idx_s,
+                    "base_year": "NA",
+                }
+            )
+        if fut_stk_l is not None and fut_stk_s is not None:
+            records.append(
+                {
+                    "series_id": f"NSE_FO_OI_{client}_STK_FUT_NET",
+                    "obs_date": obs_date,
+                    "value": fut_stk_l - fut_stk_s,
+                    "base_year": "NA",
+                }
+            )
+        if tot_l is not None and tot_s is not None:
+            records.append(
+                {
+                    "series_id": f"NSE_FO_OI_{client}_TOTAL_NET",
+                    "obs_date": obs_date,
+                    "value": tot_l - tot_s,
+                    "base_year": "NA",
+                }
+            )
+    return records
+
+
+def _extract_public_fo_participant_oi(session: requests.Session, *, mode: str) -> list[ExtractorBundle]:
+    lookback = 30 if mode == "backfill" else 5
+    bundles: list[ExtractorBundle] = []
+
+    for day in recent_weekdays(lookback):
+        ddmmyyyy = day.strftime("%d%m%Y")
+        url = NSE_FO_OI_URL_TMPL.format(ddmmyyyy=ddmmyyyy)
+        try:
+            resp = session.get(url, timeout=20)
+            if resp.status_code == 404:
+                continue  # Market holiday or not yet published
+            resp.raise_for_status()
+            records = _parse_fo_participant_oi_csv(resp.content, fallback_date=day)
+            if records:
+                bundles.append(
+                    {
+                        "filename": f"fao_participant_oi_{ddmmyyyy}.csv",
+                        "raw_bytes": resp.content,
+                        "native_freq": "D",
+                        "records": records,
+                        "source_url": url,
+                    }
+                )
+                if mode == "daily":
+                    break  # Latest available trading day captured
+        except requests.RequestException as exc:
+            logger.warning("NSE F&O OI fetch failed for %s: %s", day.isoformat(), exc)
+        time.sleep(POLITE_DELAY_SECONDS)
+
+    if not bundles:
+        raise ValueError("NSE F&O Participant OI archive returned zero trading days")
+    return bundles
+
+
+def _parse_mtf_zip(raw_bytes: bytes, fallback_date: dt.date) -> list[ObservationRecord]:
+    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+        csv_names = [n for n in zf.namelist() if n.lower().endswith(".csv")]
+        if not csv_names:
+            return []
+        text = zf.read(csv_names[0]).decode("utf-8", errors="replace")
+
+    lines = text.splitlines()
+    obs_date = fallback_date
+    if lines:
+        m_dt = re.search(r"Reporting date\s+(\d{2}-[A-Za-z]{3}-\d{4})", lines[0], re.I)
+        if m_dt:
+            parsed = _parse_nse_date(m_dt.group(1))
+            if parsed:
+                obs_date = parsed
+
+    metric_map = {
+        "scripwise total outstanding on the beginning": "NSE_MTF_BOD_OUTSTANDING_CR",
+        "fresh exposure taken during the day": "NSE_MTF_FRESH_EXPOSURE_CR",
+        "exposure liquidated during the day": "NSE_MTF_LIQUIDATED_CR",
+        "net scripwise outstanding at the end of the day": "NSE_MTF_EOD_OUTSTANDING_CR",
+    }
+    records: list[ObservationRecord] = []
+    for row in csv.reader(io.StringIO(text)):
+        if len(row) < 3:
+            continue
+        desc = row[1].strip().lower()
+        for kw, s_id in metric_map.items():
+            if kw in desc:
+                lakhs = _parse_float(row[2])
+                if lakhs is not None:
+                    # Convert Rs. in Lakhs -> Rs. in Crores (/ 100)
+                    records.append(
+                        {
+                            "series_id": s_id,
+                            "obs_date": obs_date,
+                            "value": round(lakhs / 100.0, 4),
+                            "base_year": "NA",
+                        }
+                    )
+                break
+        if len(records) == len(metric_map):
+            break
+    return records
+
+
+def _extract_public_mtf(session: requests.Session, *, mode: str) -> list[ExtractorBundle]:
+    lookback = 30 if mode == "backfill" else 5
+    bundles: list[ExtractorBundle] = []
+
+    for day in recent_weekdays(lookback):
+        ddmmyy = day.strftime("%d%m%y")
+        url = NSE_MTF_URL_TMPL.format(ddmmyy=ddmmyy)
+        try:
+            resp = session.get(url, timeout=20)
+            if resp.status_code == 404:
+                continue  # Market holiday or not yet published
+            resp.raise_for_status()
+            records = _parse_mtf_zip(resp.content, fallback_date=day)
+            if records:
+                bundles.append(
+                    {
+                        "filename": f"mrg_trading_{ddmmyy}.zip",
+                        "raw_bytes": resp.content,
+                        "native_freq": "D",
+                        "records": records,
+                        "source_url": url,
+                    }
+                )
+                if mode == "daily":
+                    break
+        except (requests.RequestException, zipfile.BadZipFile) as exc:
+            logger.warning("NSE MTF fetch failed for %s: %s", day.isoformat(), exc)
+        time.sleep(POLITE_DELAY_SECONDS)
+
+    if not bundles:
+        raise ValueError("NSE MTF Margin Trading archive returned zero trading days")
+    return bundles
+
+
+# =============================================================================
+# (b) Pluggable Internal NSE Market-Data Connector Adapter
+# =============================================================================
+
+class InternalNSEConnectorAdapter:
+    """
+    Pluggable adapter for the firm's internal NSE market-data connector
+    (index history, P/E, P/B, dividend yield, total market cap).
+    Configured via `.env` (see `.env.example`).
+    """
+
+    def __init__(self, env_path: str = ".env") -> None:
+        load_env_file(env_path)
+        self.enabled = os.environ.get("NSE_INTERNAL_ENABLED", "false").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        self.base_url = os.environ.get("NSE_INTERNAL_API_BASE_URL", "").strip().rstrip("/")
+        self.api_key = os.environ.get("NSE_INTERNAL_API_KEY", "").strip()
+        self.client_id = os.environ.get("NSE_INTERNAL_CLIENT_ID", "").strip()
+        self.timeout = int(os.environ.get("NSE_INTERNAL_TIMEOUT_SECONDS", "30") or "30")
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.enabled and self.base_url and self.api_key)
+
+    def fetch_bundles(self, *, mode: str = "daily") -> list[ExtractorBundle]:
+        if not self.is_configured:
+            logger.warning(
+                "Internal NSE connector credentials are not configured in .env "
+                "(set NSE_INTERNAL_ENABLED=true, NSE_INTERNAL_API_BASE_URL, NSE_INTERNAL_API_KEY); "
+                "skipping internal adapter while public NSE daily archives continue running."
+            )
+            return []
+
+        headers = {"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"}
+        if self.client_id:
+            headers["X-Client-Id"] = self.client_id
+
+        url = f"{self.base_url}/v1/indices/daily"
+        params = {"range": "max" if mode == "backfill" else "5d"}
+        resp = fetch_with_retry(url, params=params, headers=headers, timeout=self.timeout)
+        payload = resp.json()
+        rows = payload.get("data", payload) if isinstance(payload, dict) else payload
+
+        records: list[ObservationRecord] = []
+        for row in rows:
+            obs_date = _parse_nse_date(str(row.get("date") or ""))
+            idx_code = re.sub(r"[^A-Za-z0-9]+", "_", str(row.get("index") or "NIFTY50").upper()).strip("_")
+            if not obs_date:
+                continue
+            for field, suffix in (
+                ("close", "CLOSE"),
+                ("pe", "PE"),
+                ("pb", "PB"),
+                ("div_yield", "DIV_YIELD"),
+                ("mcap_cr", "MCAP_CR"),
+            ):
+                val = _parse_float(row.get(field))
+                if val is not None:
+                    records.append(
+                        {
+                            "series_id": f"NSE_INT_{idx_code}_{suffix}",
+                            "obs_date": obs_date,
+                            "value": val,
+                            "base_year": "NA",
+                        }
+                    )
+
+        if not records:
+            raise ValueError("Internal NSE connector returned zero parseable observations")
+
+        return [
+            {
+                "filename": f"nse_internal_indices_{dt.date.today().isoformat()}.json",
+                "raw_bytes": resp.content,
+                "native_freq": "D",
+                "records": records,
+                "source_url": url,
+            }
+        ]
+
+
+def extract(mode: str = "daily") -> list[ExtractorBundle]:
+    """Run public NSE daily archives plus optional internal NSE connector adapter."""
+    bundles: list[ExtractorBundle] = []
+    session = build_session()
+    try:
+        bundles.append(_extract_public_fiidii(session))
+        bundles.append(_extract_public_block_deals(session))
+        bundles.extend(_extract_public_fo_participant_oi(session, mode=mode))
+        bundles.extend(_extract_public_mtf(session, mode=mode))
+    finally:
+        session.close()
+
+    internal_adapter = InternalNSEConnectorAdapter()
+    bundles.extend(internal_adapter.fetch_bundles(mode=mode))
+
+    logger.info("NSE connector total bundles=%d", len(bundles))
+    return bundles

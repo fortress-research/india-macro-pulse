@@ -155,45 +155,98 @@ class MacroStore:
         Returns: (rows_inserted, revisions_detected)
         """
         v_date = vintage_date or dt.date.today()
-        inserted = 0
-        revisions = 0
+        rows: list[tuple[str, dt.date, str, str, dt.date, float, str]] = []
+        seen_keys: dict[tuple[str, dt.date, str], int] = {}
 
         for rec in records:
-            s_id = rec["series_id"]
-            obs_d = rec["obs_date"] if isinstance(rec["obs_date"], dt.date) else dt.date.fromisoformat(str(rec["obs_date"]))
+            s_id = str(rec["series_id"])
+            obs_d = (
+                rec["obs_date"]
+                if isinstance(rec["obs_date"], dt.date)
+                else dt.date.fromisoformat(str(rec["obs_date"]))
+            )
             base_y = str(rec.get("base_year", "NA"))
             val = float(rec["value"])
-            fy = rec.get("fy_label") or indian_fy_label(obs_d, native_freq)
+            if pd.isna(val):
+                continue
+            fy = str(rec.get("fy_label") or indian_fy_label(obs_d, native_freq))
+            key = (s_id, obs_d, base_y)
+            row = (s_id, obs_d, fy, base_y, v_date, val, raw_file_hash)
+            if key in seen_keys:
+                rows[seen_keys[key]] = row
+            else:
+                seen_keys[key] = len(rows)
+                rows.append(row)
 
-            latest = self.con.execute(
+        if not rows:
+            return 0, 0
+
+        stage_df = pd.DataFrame(
+            rows,
+            columns=[
+                "series_id",
+                "obs_date",
+                "fy_label",
+                "base_year",
+                "vintage_date",
+                "value",
+                "raw_file_hash",
+            ],
+        )
+        self.con.register("_stage_obs", stage_df)
+        try:
+            diff_df = self.con.execute(
                 """
-                SELECT value FROM fact_observations
-                WHERE series_id = ? AND obs_date = ? AND base_year = ?
-                ORDER BY vintage_date DESC
-                LIMIT 1
-                """,
-                [s_id, obs_d, base_y],
-            ).fetchone()
-
-            if latest is not None and abs(float(latest[0]) - val) < 1e-9:
-                continue  # Strict idempotency: identical value -> no duplicate row
-
-            if latest is not None:
-                revisions += 1
-
-            self.con.execute(
+                WITH latest_existing AS (
+                    SELECT
+                        series_id,
+                        obs_date,
+                        base_year,
+                        arg_max(value, vintage_date) AS prev_value
+                    FROM fact_observations
+                    GROUP BY series_id, obs_date, base_year
+                )
+                SELECT
+                    s.series_id,
+                    s.obs_date,
+                    s.fy_label,
+                    s.base_year,
+                    s.vintage_date,
+                    s.value,
+                    s.raw_file_hash,
+                    (e.prev_value IS NOT NULL) AS is_revision
+                FROM _stage_obs s
+                LEFT JOIN latest_existing e
+                  ON s.series_id = e.series_id
+                 AND s.obs_date = e.obs_date
+                 AND s.base_year = e.base_year
+                WHERE e.prev_value IS NULL
+                   OR ABS(e.prev_value - s.value) >= 1e-9
                 """
-                INSERT INTO fact_observations
-                    (series_id, obs_date, fy_label, base_year, vintage_date, value, raw_file_hash)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (series_id, obs_date, base_year, vintage_date)
-                DO UPDATE SET value = EXCLUDED.value, raw_file_hash = EXCLUDED.raw_file_hash
-                """,
-                [s_id, obs_d, fy, base_y, v_date, val, raw_file_hash],
-            )
-            inserted += 1
+            ).df()
 
-        return inserted, revisions
+            if diff_df.empty:
+                return 0, 0
+
+            revisions = int(diff_df["is_revision"].sum())
+            to_insert = diff_df.drop(columns=["is_revision"])
+            self.con.register("_to_insert_obs", to_insert)
+            try:
+                self.con.execute(
+                    """
+                    INSERT INTO fact_observations
+                        (series_id, obs_date, fy_label, base_year, vintage_date, value, raw_file_hash)
+                    SELECT series_id, obs_date, fy_label, base_year, vintage_date, value, raw_file_hash
+                    FROM _to_insert_obs
+                    ON CONFLICT (series_id, obs_date, base_year, vintage_date)
+                    DO UPDATE SET value = EXCLUDED.value, raw_file_hash = EXCLUDED.raw_file_hash
+                    """
+                )
+            finally:
+                self.con.unregister("_to_insert_obs")
+            return len(to_insert), revisions
+        finally:
+            self.con.unregister("_stage_obs")
 
     def register_base_link(
         self,
