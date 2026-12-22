@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Local runtime data (rebuilt reproducibly via `make backfill` / `make daily`)
+data/macro.duckdb
+data/macro.duckdb.wal
+data/bronze/
+dist/data/
+dist/packs/*.pdf
+
+# Keep manual upload drop directory structure
+!data/manual_uploads/.gitkeep
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/

@@ -1,0 +1,1513 @@
+# =============================================================================
+# India Macro Pulse — Master 94-Indicator Primary-Source Catalog
+# Satisfies Milestone 1: Primary source, format, release schedule & difficulty.
+# =============================================================================
+project: "India Macro Pulse"
+version: "1.0"
+total_indicators: 94
+landing_domain_picks: 27
+indicators:
+  - indicator_id: "D1_01_GDP_GVA_DEFLATOR"
+    excel_row: 2
+    domain: "1. Growth, Activity & Capex"
+    name: "Nominal GDP vs GDP deflator, sectoral GVA"
+    construction_logic: "Nominal below 9.5% or deflator below 2.5% points to Nifty 500 revenue downgrades"
+    extractor_module: "mospi_api"
+    primary_source: "MOSPI National Accounts (eSankhyiki)"
+    source_format: "JSON/API"
+    native_freq: "Q"
+    release_schedule: "End of Feb/May/Aug/Nov (T+60d)"
+    expected_lag_days: 65
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: true
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D1_02_CORE_HEAVY_CAPEX"
+    excel_row: 3
+    domain: "1. Growth, Activity & Capex"
+    name: "Heavy-capex core sub-basket"
+    construction_logic: "Steel + cement + iron ore 3M YoY; ignores electricity and refinery noise"
+    extractor_module: "eai_labour"
+    primary_source: "Office of Economic Adviser (DPIIT)"
+    source_format: "XLSX/CSV"
+    native_freq: "M"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: true
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D1_03_IIP_USE_BASED"
+    excel_row: 4
+    domain: "1. Growth, Activity & Capex"
+    name: "IIP use-based: capital goods vs infra/construction goods"
+    construction_logic: "The two use-based legs that matter for capex, instead of headline IIP"
+    extractor_module: "mospi_api"
+    primary_source: "MOSPI eSankhyiki (IIP 2022-23 series)"
+    source_format: "JSON/API"
+    native_freq: "M"
+    release_schedule: "28th of M+1"
+    expected_lag_days: 45
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: true
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: true
+  - indicator_id: "D1_04_CAP_UTIL_OBICUS_PMI"
+    excel_row: 5
+    domain: "1. Growth, Activity & Capex"
+    name: "Capacity utilisation + order books + PMI new orders"
+    construction_logic: "OBICUS above 75% with falling inventory/sales; IOS demand balance"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI OBICUS & IOS + HSBC/S&P PMI press release"
+    source_format: "XLSX + Manual/Scrape"
+    native_freq: "Q/M"
+    release_schedule: "RBI Bi-monthly/Q; PMI 1st-3rd M+1"
+    expected_lag_days: 95
+    difficulty_rating: "Hard"
+    compliance_status: "HYBRID_LEAD_APPROVAL_PMI"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: true
+  - indicator_id: "D1_05_PARIVESH_ORDER_WINS"
+    excel_row: 6
+    domain: "1. Growth, Activity & Capex"
+    name: "Parivesh clearances + order-win diffusion"
+    construction_logic: "Unique-company count of clearances and exchange order wins; leads GFCF by 6–18 months"
+    extractor_module: "infra_rera_cra"
+    primary_source: "MOEFCC Parivesh Portal + NSE/BSE Corporate Filings"
+    source_format: "HTML/JSON"
+    native_freq: "W/D"
+    release_schedule: "Weekly Parivesh; Daily exchange filings"
+    expected_lag_days: 10
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D1_06_PEAK_POWER_DEMAND"
+    excel_row: 7
+    domain: "1. Growth, Activity & Capex"
+    name: "Peak power demand met & energy met YoY"
+    construction_logic: "Fastest real-activity read available, published daily"
+    extractor_module: "energy_power"
+    primary_source: "Grid-India (POSOCO) Daily PSP Report"
+    source_format: "PDF"
+    native_freq: "D"
+    release_schedule: "Daily by 10:00 IST (T+1)"
+    expected_lag_days: 3
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D1_07_FREIGHT_PULSE"
+    excel_row: 8
+    domain: "1. Growth, Activity & Capex"
+    name: "Freight pulse"
+    construction_logic: "Inter-state e-way bills + major/minor port cargo + FASTag volumes by vehicle class"
+    extractor_module: "mobility_payments"
+    primary_source: "GSTN E-Way Bill + IPA Major Ports + NPCI NETC FASTag"
+    source_format: "XLSX/HTML/PDF"
+    native_freq: "M"
+    release_schedule: "1st-7th of M+1"
+    expected_lag_days: 12
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D1_08_CAP_GOODS_IMPORTS"
+    excel_row: 9
+    domain: "1. Growth, Activity & Capex"
+    name: "Non-oil non-gold capital goods imports"
+    construction_logic: "HS 84/85 imports YoY above 12% confirms private capex"
+    extractor_module: "trade_moci_dgtr"
+    primary_source: "MoCI / DGCIS TradeStat (HS 84 & 85)"
+    source_format: "HTML/XLSX"
+    native_freq: "M"
+    release_schedule: "15th-25th of M+1"
+    expected_lag_days: 30
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D1_09_DIESEL_BITUMEN"
+    excel_row: 10
+    domain: "1. Growth, Activity & Capex"
+    name: "Diesel & bitumen consumption"
+    construction_logic: "Diesel tracks freight; bitumen tracks road execution"
+    extractor_module: "energy_power"
+    primary_source: "PPAC (Ministry of Petroleum & Natural Gas)"
+    source_format: "XLSX"
+    native_freq: "M"
+    release_schedule: "8th-12th of M+1"
+    expected_lag_days: 16
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D1_10_FORMAL_HIRING"
+    excel_row: 11
+    domain: "1. Growth, Activity & Capex"
+    name: "Formal hiring pulse"
+    construction_logic: "EPFO net payroll + Naukri JobSpeak by industry (IT vs non-IT)"
+    extractor_module: "infra_rera_cra"
+    primary_source: "EPFO Provisional Payroll + Naukri JobSpeak (optional)"
+    source_format: "PDF/XLSX + Manual"
+    native_freq: "M"
+    release_schedule: "20th of M+2 (EPFO)"
+    expected_lag_days: 55
+    difficulty_rating: "Hard"
+    compliance_status: "HYBRID_LEAD_APPROVAL_JOBSPEAK"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D2_01_VAHAN_RETAIL_AUTO"
+    excel_row: 12
+    domain: "2. Consumption & Household"
+    name: "Vahan retail registrations: 2W / PV / tractor / CV"
+    construction_logic: "Constant-state panel; 2W + tractor minus PV gap shows the K-shape"
+    extractor_module: "mobility_payments"
+    primary_source: "MoRTH Vahan Dashboard (Constant-State Panel)"
+    source_format: "JS-Web/HTML"
+    native_freq: "D/M"
+    release_schedule: "Daily rolling; Monthly close 2nd of M+1"
+    expected_lag_days: 5
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D2_02_RURAL_WAGES_MGNREGA"
+    excel_row: 13
+    domain: "2. Consumption & Household"
+    name: "Real rural wages + MGNREGA work demand"
+    construction_logic: "Wages deflated by CPI-RL; rising MGNREGA demand signals rural distress"
+    extractor_module: "agri_food_rural"
+    primary_source: "Labour Bureau (Wage Rates & CPI-AL/RL) + MoRD MGNREGA MIS"
+    source_format: "PDF/XLSX/HTML"
+    native_freq: "M"
+    release_schedule: "20th-30th of M+1 (CPI-AL/MGNREGA); M+2 (Wages)"
+    expected_lag_days: 65
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: true
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D2_03_RESERVOIR_RAIN_SOWING"
+    excel_row: 14
+    domain: "2. Consumption & Household"
+    name: "Reservoir storage vs 10-yr average + rainfall + sowing"
+    construction_logic: "Basin-level, not national; south and west deficits matter most"
+    extractor_module: "agri_food_rural"
+    primary_source: "CWC Weekly Reservoir + IMD District Rainfall + MoAFW Sowing"
+    source_format: "PDF/HTML"
+    native_freq: "W/D"
+    release_schedule: "Weekly Thu/Fri (CWC/Sowing); Daily (IMD)"
+    expected_lag_days: 8
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D2_04_DIGITAL_DISCRETIONARY"
+    excel_row: 15
+    domain: "2. Consumption & Household"
+    name: "Digital discretionary spend"
+    construction_logic: "UPI P2M value by merchant category + credit card POS/e-com spend"
+    extractor_module: "mobility_payments"
+    primary_source: "NPCI UPI P2M/Merchant + RBI ATM/POS Card Stats"
+    source_format: "HTML/XLSX"
+    native_freq: "M"
+    release_schedule: "1st-5th (NPCI); 25th-30th M+1 (RBI)"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D2_05_URBAN_SENTIMENT_UCCS"
+    excel_row: 16
+    domain: "2. Consumption & Household"
+    name: "Urban sentiment & inflation expectations"
+    construction_logic: "UCCS FEI above 120 with IESH falling"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Consumer Confidence (UCCS) & Inflation Expectations (IESH)"
+    source_format: "XLSX"
+    native_freq: "Bi-M"
+    release_schedule: "Bi-monthly on MPC release day"
+    expected_lag_days: 65
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D2_06_HOUSING_CYCLE"
+    excel_row: 17
+    domain: "2. Consumption & Household"
+    name: "Housing cycle"
+    construction_logic: "Registrations + RERA launches + RBI HPI + Anarock absorption"
+    extractor_module: "infra_rera_cra"
+    primary_source: "MoHUA/State RERAs + RBI HPI + Anarock (optional)"
+    source_format: "HTML/XLSX + Manual"
+    native_freq: "W/Q"
+    release_schedule: "Weekly RERA; Quarterly RBI HPI"
+    expected_lag_days: 95
+    difficulty_rating: "Hard"
+    compliance_status: "HYBRID_LEAD_APPROVAL_ANAROCK"
+    base_year_sensitive: true
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D2_07_DISCRETIONARY_SERVICES"
+    excel_row: 18
+    domain: "2. Consumption & Household"
+    name: "Discretionary services"
+    construction_logic: "Domestic air passengers + city hotel prices (ADR proxy)"
+    extractor_module: "mobility_payments"
+    primary_source: "DGCA Domestic Air Traffic + Hotel ADR proxy"
+    source_format: "PDF/XLSX + Manual"
+    native_freq: "M/D"
+    release_schedule: "15th-20th of M+1 (DGCA)"
+    expected_lag_days: 25
+    difficulty_rating: "Hard"
+    compliance_status: "HYBRID_LEAD_APPROVAL_HOTEL"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D2_08_PETROL_CONSUMPTION"
+    excel_row: 19
+    domain: "2. Consumption & Household"
+    name: "Petrol consumption"
+    construction_logic: "Urban personal mobility proxy, separate from diesel"
+    extractor_module: "energy_power"
+    primary_source: "PPAC (Ministry of Petroleum & Natural Gas)"
+    source_format: "XLSX"
+    native_freq: "M"
+    release_schedule: "8th-12th of M+1"
+    expected_lag_days: 16
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D2_09_PERSONAL_INCOME_TAX"
+    excel_row: 20
+    domain: "2. Consumption & Household"
+    name: "Personal income tax, 12M rolling vs nominal GDP"
+    construction_logic: "Measures white-collar income buoyancy"
+    extractor_module: "fiscal_cga_gst"
+    primary_source: "Controller General of Accounts (CGA) Monthly Accounts"
+    source_format: "PDF/XLSX"
+    native_freq: "M"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D2_10_GOLD_LOANS_VS_PRICE"
+    excel_row: 21
+    domain: "2. Consumption & Household"
+    name: "Gold-loan volume vs gold price growth"
+    construction_logic: "Gold-loan book growth over 1,500 bps above gold price growth signals household cash strain"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Sectoral Credit (Gold Loans) + FRED/IBJA Gold Price"
+    source_format: "XLSX/CSV"
+    native_freq: "M"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D3_01_CPI_HEADLINE_CORE"
+    excel_row: 22
+    domain: "3. Inflation & Prices"
+    name: "Headline vs core CPI (services core vs goods core)"
+    construction_logic: "Services core above 4.8% keeps RBI on hold"
+    extractor_module: "mospi_api"
+    primary_source: "MOSPI eSankhyiki Group/Sub-group CPI"
+    source_format: "JSON/API"
+    native_freq: "M"
+    release_schedule: "12th of M+1"
+    expected_lag_days: 16
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: true
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: true
+  - indicator_id: "D3_02_DAILY_FOOD_RETAIL"
+    excel_row: 23
+    domain: "3. Inflation & Prices"
+    name: "Daily retail food prices: TOP, pulses, edible oil"
+    construction_logic: "Front-runs the CPI food print by 3–4 weeks"
+    extractor_module: "agri_food_rural"
+    primary_source: "Dept. of Consumer Affairs (Price Monitoring Cell)"
+    source_format: "HTML/CSV"
+    native_freq: "D"
+    release_schedule: "Daily EOD (T+1)"
+    expected_lag_days: 3
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D3_03_MANDI_ARRIVALS_PRICES"
+    excel_row: 24
+    domain: "3. Inflation & Prices"
+    name: "Mandi arrivals vs modal prices"
+    construction_logic: "Separates supply shocks from demand-driven food inflation"
+    extractor_module: "agri_food_rural"
+    primary_source: "Agmarknet (Ministry of Agriculture)"
+    source_format: "HTML/XLSX"
+    native_freq: "D"
+    release_schedule: "Daily EOD (T+1)"
+    expected_lag_days: 4
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D3_04_WPI_MFG_VS_CORE_CPI"
+    excel_row: 25
+    domain: "3. Inflation & Prices"
+    name: "Manufacturing PPI/WPI minus core CPI"
+    construction_logic: "Above +150 bps means converter margin squeeze; below −150 bps means price-war risk"
+    extractor_module: "eai_labour"
+    primary_source: "Office of Economic Adviser (WPI Mfg) + MOSPI Core CPI"
+    source_format: "XLSX/API"
+    native_freq: "M"
+    release_schedule: "14th of M+1"
+    expected_lag_days: 18
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: true
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: true
+  - indicator_id: "D3_05_SPF_1Y_CPI_FORECAST"
+    excel_row: 26
+    domain: "3. Inflation & Prices"
+    name: "SPF 1Y CPI forecast vs actual"
+    construction_logic: "Shows the forward anchor the MPC is actually using"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Survey of Professional Forecasters (SPF)"
+    source_format: "XLSX"
+    native_freq: "Bi-M"
+    release_schedule: "Bi-monthly on MPC release day"
+    expected_lag_days: 65
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D3_06_ADMIN_ENERGY_PASSTHROUGH"
+    excel_row: 27
+    domain: "3. Inflation & Prices"
+    name: "Administered energy pass-through"
+    construction_logic: "Retail petrol/diesel, LPG, CNG/PNG, APM gas vs landed crude"
+    extractor_module: "energy_power"
+    primary_source: "IOCL Retail Fuel + PPAC CNG/PNG & APM Gas + Crude"
+    source_format: "HTML/XLSX"
+    native_freq: "D/M"
+    release_schedule: "Daily (IOCL); Monthly (PPAC)"
+    expected_lag_days: 16
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D3_07_DOMESTIC_IND_INPUTS"
+    excel_row: 28
+    domain: "3. Inflation & Prices"
+    name: "Domestic industrial input prices"
+    construction_logic: "Cement, steel, polymers, aluminium for a sector margin read"
+    extractor_module: "eai_labour"
+    primary_source: "EAI WPI Sub-Indices (Cement/Metals/Polymers) + WB Pink Sheet"
+    source_format: "XLSX"
+    native_freq: "M"
+    release_schedule: "14th of M+1 (free primary proxy)"
+    expected_lag_days: 18
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY_PROXY"
+    base_year_sensitive: true
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D3_08_CPI_IW_AL_VS_URBAN"
+    excel_row: 29
+    domain: "3. Inflation & Prices"
+    name: "CPI-IW and CPI-AL vs CPI-urban"
+    construction_logic: "Divergence between rural and industrial-worker inflation"
+    extractor_module: "eai_labour"
+    primary_source: "Labour Bureau (CPI-IW, CPI-AL) + MOSPI (CPI-Urban)"
+    source_format: "PDF/XLSX/API"
+    native_freq: "M"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: true
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D3_09_IMPORTED_INFLATION"
+    excel_row: 30
+    domain: "3. Inflation & Prices"
+    name: "Imported inflation"
+    construction_logic: "World Bank commodity index + import unit values on key HS codes"
+    extractor_module: "global_fred_wb"
+    primary_source: "World Bank Commodity Pink Sheet + MoCI 8-Digit Unit Values"
+    source_format: "XLSX/HTML"
+    native_freq: "M"
+    release_schedule: "2nd business day of M+1 (WB); M+1 end (MoCI)"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D3_10_FCI_FOODGRAIN_STOCKS"
+    excel_row: 31
+    domain: "3. Inflation & Prices"
+    name: "FCI foodgrain stocks vs buffer norm"
+    construction_logic: "Government's capacity to cap cereal inflation via open-market sales"
+    extractor_module: "agri_food_rural"
+    primary_source: "Food Corporation of India (Central Pool Stocks)"
+    source_format: "PDF/HTML"
+    native_freq: "M"
+    release_schedule: "10th-15th of M+1"
+    expected_lag_days: 20
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D4_01_REAL_POLICY_RATE"
+    excel_row: 32
+    domain: "4. Monetary Policy, Liquidity & Rates"
+    name: "Real policy rate"
+    construction_logic: "Repo minus 1Y SPF CPI; above +2% is restrictive"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Policy Repo Rate (WSS) minus RBI SPF 1Y CPI"
+    source_format: "XLSX"
+    native_freq: "W/Bi-M"
+    release_schedule: "Weekly Fri (WSS) + Bi-monthly MPC"
+    expected_lag_days: 8
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D4_02_DURABLE_LIQUIDITY_NDTL"
+    excel_row: 33
+    domain: "4. Monetary Policy, Liquidity & Rates"
+    name: "Durable liquidity % NDTL, adjusted for govt cash balance"
+    construction_logic: "Separates structural liquidity from frictional (tax-date) liquidity"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Daily Money Mkt Ops + WSS Liabilities/Govt Cash + Form A NDTL"
+    source_format: "XLSX/HTML"
+    native_freq: "D/W/F"
+    release_schedule: "Daily LAF; Weekly Fri WSS; Fortnightly NDTL"
+    expected_lag_days: 4
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D4_03_MONEY_SUPPLY_M0_M1_M2"
+    excel_row: 34
+    domain: "4. Monetary Policy, Liquidity & Rates"
+    name: "M1/M2 & deposit mix"
+    construction_logic: "Demand-deposit YoY minus term-deposit YoY; M1 minus nominal GDP"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI DBIE Money Stock Components (M0, M1, M2, M3)"
+    source_format: "XLSX"
+    native_freq: "F"
+    release_schedule: "Alternate Wednesdays (T+12d)"
+    expected_lag_days: 18
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: true
+  - indicator_id: "D4_04_GSEC_CURVE_SLOPE"
+    excel_row: 35
+    domain: "4. Monetary Policy, Liquidity & Rates"
+    name: "G-sec curve 2/5/10Y, 10Y–2Y slope, real yield"
+    construction_logic: "Distinguish growth-led steepening from supply-led steepening"
+    extractor_module: "fbil_ccil"
+    primary_source: "FBIL Par Yield / ZCYC Curve (2Y, 5Y, 10Y)"
+    source_format: "XLSX/CSV"
+    native_freq: "D"
+    release_schedule: "Daily by 19:00 IST"
+    expected_lag_days: 3
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D4_05_CP_CD_TBILL_SPREAD"
+    excel_row: 36
+    domain: "4. Monetary Policy, Liquidity & Rates"
+    name: "3M CP/CD minus 91D T-bill"
+    construction_logic: "CP spread above +125 bps for 4–6 weeks signals funding stress"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Money Market Operations + FBIL 91D T-Bill + NSDL CP/CD"
+    source_format: "XLSX/HTML"
+    native_freq: "D/M"
+    release_schedule: "Daily RBI/FBIL; Monthly NSDL"
+    expected_lag_days: 5
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D4_06_WACR_TREPS_CORRIDOR"
+    excel_row: 37
+    domain: "4. Monetary Policy, Liquidity & Rates"
+    name: "WACR/TREPS position within the LAF corridor"
+    construction_logic: "Effective stance vs announced stance"
+    extractor_module: "fbil_ccil"
+    primary_source: "CCIL Repo/TREPS Market Summary + RBI Call Money"
+    source_format: "HTML/XLSX"
+    native_freq: "D"
+    release_schedule: "Daily EOD"
+    expected_lag_days: 3
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D4_07_RATE_TRANSMISSION"
+    excel_row: 38
+    domain: "4. Monetary Policy, Liquidity & Rates"
+    name: "Transmission"
+    construction_logic: "Fresh WALR, fresh WADTDR, 1Y MCLR, card deposit rates"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Bank-Group WALR, WADTDR, MCLR & Deposit Rates"
+    source_format: "XLSX"
+    native_freq: "M/W"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D4_08_RBI_FWD_BOOK_OMO_M0"
+    excel_row: 39
+    domain: "4. Monetary Policy, Liquidity & Rates"
+    name: "RBI net forward book + OMO + reserve money"
+    construction_logic: "Hidden future rupee drain"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Monthly Bulletin (FX Forward Book) + WSS (OMO & Reserve Money)"
+    source_format: "XLSX"
+    native_freq: "W/M"
+    release_schedule: "Weekly Fri (WSS); Monthly ~20th (Bulletin)"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D4_09_FX_HEDGED_CARRY"
+    excel_row: 40
+    domain: "4. Monetary Policy, Liquidity & Rates"
+    name: "FX-hedged carry"
+    construction_logic: "(India 10Y − US 10Y) − 1Y forward premia"
+    extractor_module: "fbil_ccil"
+    primary_source: "FBIL G-Sec & Forward Premia + US Treasury / FRED 10Y"
+    source_format: "XLSX/CSV"
+    native_freq: "D/M"
+    release_schedule: "Daily (Yields); Monthly/Daily (Fwd Premia)"
+    expected_lag_days: 5
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D4_10_CIC_GROWTH"
+    excel_row: 41
+    domain: "4. Monetary Policy, Liquidity & Rates"
+    name: "Currency in circulation growth"
+    construction_logic: "A CIC surge drains liquidity; also an election and informal-economy tell"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Weekly Statistical Supplement (Table 2: Currency in Circulation)"
+    source_format: "XLSX"
+    native_freq: "W"
+    release_schedule: "Every Friday 17:00 IST"
+    expected_lag_days: 8
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D5_01_SCB_CREDIT_DEPOSIT_CD"
+    excel_row: 42
+    domain: "5. Banking & Credit Cycle"
+    name: "Credit vs deposit growth, incremental CD ratio"
+    construction_logic: "Incremental CD above 100% with LCR below 120% means a deposit war"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Scheduled Commercial Banks Business (Form A / WSS Table 3)"
+    source_format: "XLSX"
+    native_freq: "F"
+    release_schedule: "Alternate Fridays 17:00 IST"
+    expected_lag_days: 16
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D5_02_SECTORAL_CREDIT_REAL_MFG"
+    excel_row: 43
+    domain: "5. Banking & Credit Cycle"
+    name: "Sectoral credit: MSME vs large industry, services, NBFCs, WPI-adjusted manufacturing"
+    construction_logic: "Real manufacturing credit above 6% confirms a borrowing cycle"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Deployment of Gross Bank Credit + EAI WPI Mfg"
+    source_format: "XLSX"
+    native_freq: "M"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D5_03_UNSECURED_RETAIL_GAP"
+    excel_row: 44
+    domain: "5. Banking & Credit Cycle"
+    name: "Unsecured retail vs non-food credit gap"
+    construction_logic: "Gap above 700 bps signals risk-weight crackdown risk"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Deployment of Gross Bank Credit (Personal Loans Sub-heads)"
+    source_format: "XLSX"
+    native_freq: "M"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D5_04_NBFC_CREDIT_MATURITY_WALL"
+    excel_row: 45
+    domain: "5. Banking & Credit Cycle"
+    name: "Bank credit to NBFCs + sub-1Y maturity wall"
+    construction_logic: "Rollover risk 1–2 quarters ahead"
+    extractor_module: "nsdl_sebi_amfi"
+    primary_source: "RBI Sectoral Credit (NBFCs) + NSDL Corporate Bond Maturity (<1Y)"
+    source_format: "XLSX/HTML"
+    native_freq: "M"
+    release_schedule: "End of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D5_05_CORP_BOND_SPREADS"
+    excel_row: 46
+    domain: "5. Banking & Credit Cycle"
+    name: "AA–AAA and NBFC–G-sec spreads"
+    construction_logic: "Volume-weighted 5-day median"
+    extractor_module: "nse_connector"
+    primary_source: "NSE Corporate Bond Trade Archive + NSDL India BondInfo + FBIL G-Sec"
+    source_format: "CSV/HTML"
+    native_freq: "D"
+    release_schedule: "Daily EOD"
+    expected_lag_days: 3
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D5_06_RATING_ACTIONS_INC"
+    excel_row: 47
+    domain: "5. Banking & Credit Cycle"
+    name: "Rating upgrade/downgrade ratio + stress keywords + INC rate"
+    construction_logic: "Catches unlisted SME stress 3–6 quarters early"
+    extractor_module: "infra_rera_cra"
+    primary_source: "CRISIL, CARE & ICRA Public Rating Rationale / Action Feeds"
+    source_format: "HTML/XML"
+    native_freq: "D"
+    release_schedule: "Daily rolling"
+    expected_lag_days: 5
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D5_07_NACH_RETURN_RATES"
+    excel_row: 48
+    domain: "5. Banking & Credit Cycle"
+    name: "NACH return rates"
+    construction_logic: "Retail EMI bounces lead NPA recognition by 1–2 quarters"
+    extractor_module: "mobility_payments"
+    primary_source: "NPCI NACH Monthly Product Statistics"
+    source_format: "HTML/XLSX"
+    native_freq: "M"
+    release_schedule: "5th-10th of M+1"
+    expected_lag_days: 15
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D5_08_BANK_ASSET_QUALITY_GNPA"
+    excel_row: 49
+    domain: "5. Banking & Credit Cycle"
+    name: "Slippages, SMA-1/2, PCR, write-offs by bank group"
+    construction_logic: "Don't trust a GNPA fall that comes from write-offs"
+    extractor_module: "corp_xbrl_basel"
+    primary_source: "RBI Financial Stability Report (GNPA) + Bank Basel III Pillar 3 Disclosures"
+    source_format: "XLSX/PDF"
+    native_freq: "H/Q"
+    release_schedule: "Half-yearly (FSR); Quarterly (Pillar 3)"
+    expected_lag_days: 95
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D5_09_CET1_HEADROOM"
+    excel_row: 50
+    domain: "5. Banking & Credit Cycle"
+    name: "CET1 headroom by bank group"
+    construction_logic: "Shows how much the system can actually lend"
+    extractor_module: "corp_xbrl_basel"
+    primary_source: "Bankwise Basel III Pillar 3 & Exchange Quarterly Disclosures"
+    source_format: "PDF/XBRL"
+    native_freq: "Q"
+    release_schedule: "Quarterly (T+45d post-quarter)"
+    expected_lag_days: 60
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D5_10_BASEL_SECTOR_EXPOSURE"
+    excel_row: 51
+    domain: "5. Banking & Credit Cycle"
+    name: "Basel III sector exposure by bank"
+    construction_logic: "Maps a stressed industry to the listed banks exposed to it"
+    extractor_module: "corp_xbrl_basel"
+    primary_source: "Bankwise Basel III Pillar 3 Industry Exposure Tables"
+    source_format: "PDF"
+    native_freq: "Q/H"
+    release_schedule: "Quarterly/Half-yearly (T+45d)"
+    expected_lag_days: 95
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D6_01_CENTRAL_CAPEX_IEBR"
+    excel_row: 52
+    domain: "6. Fiscal & Government"
+    name: "Central capex excluding state loans + CPSE IEBR, % of BE"
+    construction_logic: "H1 below 45% of BE flags an EPC slowdown"
+    extractor_module: "fiscal_cga_gst"
+    primary_source: "CGA Monthly Accounts at a Glance + Union Budget IEBR"
+    source_format: "PDF/XLSX"
+    native_freq: "M"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D6_02_MINISTRY_CAPEX"
+    excel_row: 53
+    domain: "6. Fiscal & Government"
+    name: "Ministry-level capex: roads, railways, defence capital, Jal Jeevan"
+    construction_logic: "The most directly sector-mapped fiscal tile"
+    extractor_module: "fiscal_cga_gst"
+    primary_source: "CGA Ministry/Department-wise Expenditure (Roads/Rail/Def/JJM)"
+    source_format: "PDF/HTML"
+    native_freq: "M"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D6_03_FISCAL_DEFICIT_CAPEX_REVEX"
+    excel_row: 54
+    domain: "6. Fiscal & Government"
+    name: "Fiscal deficit % of BE + capex-to-revex ratio"
+    construction_logic: "Ratio below 0.25 means populist drift"
+    extractor_module: "fiscal_cga_gst"
+    primary_source: "CGA Monthly Accounts (Fiscal Deficit % BE & Capex/Revex)"
+    source_format: "PDF/XLSX"
+    native_freq: "M"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D6_04_STATE_CAPEX_COMMITTED"
+    excel_row: 55
+    domain: "6. Fiscal & Government"
+    name: "State capex + committed expenditure"
+    construction_logic: "Committed above 60% of revenue receipts squeezes state EPC"
+    extractor_module: "fiscal_cga_gst"
+    primary_source: "CAG Monthly Key Indicators (State Accounts)"
+    source_format: "HTML/PDF"
+    native_freq: "M"
+    release_schedule: "20th-30th of M+2"
+    expected_lag_days: 65
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D6_05_NET_DIRECT_TAX_BUOYANCY"
+    excel_row: 56
+    domain: "6. Fiscal & Government"
+    name: "Net direct tax: corporate vs personal, 12M rolling buoyancy"
+    construction_logic: "Corporate tax buoyancy is a check on the profit pool"
+    extractor_module: "fiscal_cga_gst"
+    primary_source: "CGA Monthly Tax Revenue + MOSPI Nominal GDP"
+    source_format: "PDF/XLSX"
+    native_freq: "M"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D6_06_NET_DOMESTIC_GST_STATE"
+    excel_row: 57
+    domain: "6. Fiscal & Government"
+    name: "Net domestic GST (excluding import IGST), state-wise"
+    construction_logic: "Strips out refund and import noise; state split for regional reads"
+    extractor_module: "fiscal_cga_gst"
+    primary_source: "PIB / GST Council Monthly Gross, Refund, IGST & State Releases"
+    source_format: "PDF/HTML"
+    native_freq: "M"
+    release_schedule: "1st-2nd of M+1"
+    expected_lag_days: 6
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D6_07_SUBSIDY_RUN_RATE"
+    excel_row: 58
+    domain: "6. Fiscal & Government"
+    name: "Subsidy run-rate: food, fertiliser, petroleum"
+    construction_logic: "Early sign of fiscal slippage and capex crowding out"
+    extractor_module: "fiscal_cga_gst"
+    primary_source: "CGA Major Subsidies (Food, Fertiliser, Petroleum)"
+    source_format: "PDF/XLSX"
+    native_freq: "M"
+    release_schedule: "Last working day of M+1"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D6_08_GEN_GOVT_BORROWING_GDP"
+    excel_row: 59
+    domain: "6. Fiscal & Government"
+    name: "General government gross borrowing % of GDP"
+    construction_logic: "Above 7.5% crowds out AA/A corporate issuers"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI DBIE & DEA Quarterly Public Debt Management Report"
+    source_format: "XLSX/PDF"
+    native_freq: "Q"
+    release_schedule: "Quarterly (T+90d)"
+    expected_lag_days: 95
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D6_09_SDL_GSEC_SPREAD"
+    excel_row: 60
+    domain: "6. Fiscal & Government"
+    name: "10Y SDL–G-sec spread"
+    construction_logic: "Above 50 bps signals state stress"
+    extractor_module: "fbil_ccil"
+    primary_source: "FBIL Daily SDL Valuation & 10Y G-Sec Benchmark"
+    source_format: "XLSX/CSV"
+    native_freq: "D"
+    release_schedule: "Daily EOD"
+    expected_lag_days: 3
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D6_10_DISCOM_PRAAPTI_ACS_ARR"
+    excel_row: 61
+    domain: "6. Fiscal & Government"
+    name: "DISCOM stress: PRAAPTI overdues + ACS–ARR gap"
+    construction_logic: "Power-chain receivable risk"
+    extractor_module: "energy_power"
+    primary_source: "Ministry of Power PRAAPTI Portal (Daily) + PFC Utility Report (Annual)"
+    source_format: "HTML/PDF"
+    native_freq: "D/A"
+    release_schedule: "Daily (PRAAPTI); Annual (PFC)"
+    expected_lag_days: 7
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D7_01_NONG_TRADE"
+    excel_row: 62
+    domain: "7. External Sector & Currency"
+    name: "Non-oil non-gold exports and imports"
+    construction_logic: "Core trade momentum without commodity noise"
+    extractor_module: "trade_moci_dgtr"
+    primary_source: "MoCI / DGCIS Monthly Foreign Trade Press Release & Quick Estimates"
+    source_format: "PDF/HTML"
+    native_freq: "M"
+    release_schedule: "15th of M+1"
+    expected_lag_days: 20
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D7_02_SERVICES_EXPORTS_GCC"
+    excel_row: 63
+    domain: "7. External Sector & Currency"
+    name: "Software + other business services (GCC proxy)"
+    construction_logic: "Growth below 8% flags erosion of the BoP cushion"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Monthly Services Trade & Quarterly BoP"
+    source_format: "XLSX"
+    native_freq: "M/Q"
+    release_schedule: "1st working day of M+2"
+    expected_lag_days: 40
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D7_03_EXTERNAL_SOLVENCY_COMPOSITE"
+    excel_row: 64
+    domain: "7. External Sector & Currency"
+    name: "CAD % GDP, net FDI, reserves (ex-forwards) / short-term debt"
+    construction_logic: "Composite external solvency check"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Quarterly BoP, External Debt & Monthly Forward Book"
+    source_format: "XLSX"
+    native_freq: "Q"
+    release_schedule: "End of Q+1 (T+90d)"
+    expected_lag_days: 95
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D7_04_WEEKLY_FX_RESERVES"
+    excel_row: 65
+    domain: "7. External Sector & Currency"
+    name: "Weekly FX reserves + import cover"
+    construction_logic: "Capacity to defend the rupee"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Weekly Statistical Supplement (Table 2: FX Reserves)"
+    source_format: "XLSX"
+    native_freq: "W"
+    release_schedule: "Every Friday 17:00 IST"
+    expected_lag_days: 8
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D7_05_REER_NEER_CNYINR"
+    excel_row: 66
+    domain: "7. External Sector & Currency"
+    name: "40-currency REER/NEER + CNY/INR"
+    construction_logic: "REER above 105 means exporter drag"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Bulletin (40-Ccy REER/NEER) + FBIL/FRED USD/INR & CNY/INR"
+    source_format: "XLSX/CSV"
+    native_freq: "M/D"
+    release_schedule: "Monthly ~20th (REER); Daily (FX)"
+    expected_lag_days: 35
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D7_06_INDIAN_CRUDE_INR"
+    excel_row: 67
+    domain: "7. External Sector & Currency"
+    name: "Indian basket crude in INR"
+    construction_logic: "Above $90/bbl brings windfall-tax and CAD risk"
+    extractor_module: "energy_power"
+    primary_source: "PPAC Indian Basket Crude + FRED Brent + FBIL USD/INR"
+    source_format: "XLSX/CSV"
+    native_freq: "D/M"
+    release_schedule: "Daily (PPAC/FRED/FBIL)"
+    expected_lag_days: 4
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: true
+  - indicator_id: "D7_07_FDI_GROSS_NET_OUTWARD"
+    excel_row: 68
+    domain: "7. External Sector & Currency"
+    name: "Gross vs net FDI by sector/state + outward FDI"
+    construction_logic: "Separates PE exits from real manufacturing commitment"
+    extractor_module: "trade_moci_dgtr"
+    primary_source: "DPIIT Quarterly FDI Fact Sheet + RBI Outward FDI"
+    source_format: "PDF/XLSX"
+    native_freq: "M/Q"
+    release_schedule: "Monthly (RBI); Quarterly (DPIIT)"
+    expected_lag_days: 65
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D7_08_CHINA_DUMPING_DGTR"
+    excel_row: 69
+    domain: "7. External Sector & Currency"
+    name: "China import unit values + DGTR duty pipeline"
+    construction_logic: "Unit values falling over 15% with volume up over 20% means dumping"
+    extractor_module: "trade_moci_dgtr"
+    primary_source: "MoCI 8-Digit TradeStat (China) + DGTR/MoF Gazette Notifications"
+    source_format: "HTML/PDF"
+    native_freq: "M"
+    release_schedule: "Monthly (TradeStat); Rolling (DGTR)"
+    expected_lag_days: 40
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D7_09_ECB_SHORT_TERM_DEBT"
+    excel_row: 70
+    domain: "7. External Sector & Currency"
+    name: "ECB registrations + short-term external debt"
+    construction_logic: "Corporate FX leverage and rollover risk"
+    extractor_module: "rbi_dbie"
+    primary_source: "RBI Monthly ECB/FCCB Filings + Quarterly External Debt"
+    source_format: "XLSX"
+    native_freq: "M/Q"
+    release_schedule: "End of M+1 (ECB); Quarterly (ST Debt)"
+    expected_lag_days: 35
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D7_10_GLOBAL_DEMAND_FREIGHT"
+    excel_row: 71
+    domain: "7. External Sector & Currency"
+    name: "Global demand & freight"
+    construction_logic: "US ISM, global composite PMI, Drewry WCI, Baltic Dry"
+    extractor_module: "global_fred_wb"
+    primary_source: "ISM / FRED Global Activity + Drewry WCI & BDI (optional manual)"
+    source_format: "CSV/HTML + Manual"
+    native_freq: "D/W/M"
+    release_schedule: "Daily/Weekly/Monthly"
+    expected_lag_days: 10
+    difficulty_rating: "Medium"
+    compliance_status: "HYBRID_LEAD_APPROVAL_FREIGHT"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D8_01_FPI_FLOWS_SECTOR_WT"
+    excel_row: 72
+    domain: "8. Capital Flows & Market Plumbing"
+    name: "FPI flows % of free float + sector active weight"
+    construction_logic: "Sector underweight below −300 bps vs Nifty 500 is a contrarian setup"
+    extractor_module: "nsdl_sebi_amfi"
+    primary_source: "NSDL Daily FPI + NSDL Fortnightly Sectoral FPI + NSE Free-Float"
+    source_format: "HTML/XLSX"
+    native_freq: "D/F"
+    release_schedule: "Daily EOD; Fortnightly ~3rd & 18th"
+    expected_lag_days: 4
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: true
+  - indicator_id: "D8_02_FPI_COUNTRY_AUC"
+    excel_row: 73
+    domain: "8. Capital Flows & Market Plumbing"
+    name: "FPI country AUC mix"
+    construction_logic: "Sovereign/pension money is sticky; conduit/hedge-fund money is hot"
+    extractor_module: "nsdl_sebi_amfi"
+    primary_source: "NSDL FPI Country-wise AUC Top 10"
+    source_format: "HTML/XLSX"
+    native_freq: "M"
+    release_schedule: "10th-15th of M+1"
+    expected_lag_days: 20
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D8_03_GLOBAL_RISK_APPETITE"
+    excel_row: 74
+    domain: "8. Capital Flows & Market Plumbing"
+    name: "Global risk appetite"
+    construction_logic: "US 10Y TIPS real yield, DXY, US HY OAS, Chicago Fed NFCI"
+    extractor_module: "global_fred_wb"
+    primary_source: "FRED (DFII10, DTWEXBGS, BAMLH0A0HYM2, NFCI)"
+    source_format: "CSV/API"
+    native_freq: "D/W"
+    release_schedule: "Daily US close; Weekly Wed (NFCI)"
+    expected_lag_days: 3
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D8_04_DAILY_DII_MF_INS"
+    excel_row: 75
+    domain: "8. Capital Flows & Market Plumbing"
+    name: "Daily DII flows: MF vs insurance"
+    construction_logic: "The domestic bid in real time"
+    extractor_module: "nse_connector"
+    primary_source: "NSE Daily FII/DII Provisional + SEBI/NSDL Daily MF Flows"
+    source_format: "CSV/HTML"
+    native_freq: "D"
+    release_schedule: "Daily by 19:00 IST"
+    expected_lag_days: 3
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: true
+  - indicator_id: "D8_05_MF_IMPLIED_FLOWS"
+    excel_row: 76
+    domain: "8. Capital Flows & Market Plumbing"
+    name: "MF implied net flows (AUM − NAV) by category"
+    construction_logic: "Category redemptions 2–4 weeks before AMFI publishes"
+    extractor_module: "nsdl_sebi_amfi"
+    primary_source: "AMFI Daily NAV (NAVAll.txt) + Monthly Category AUM"
+    source_format: "TXT/XLSX"
+    native_freq: "D/M"
+    release_schedule: "Daily NAV; Monthly AUM 8th-10th M+1"
+    expected_lag_days: 12
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY_PROXY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D8_06_SIP_STOPPAGE_REDEMPTION"
+    excel_row: 77
+    domain: "8. Capital Flows & Market Plumbing"
+    name: "SIP gross value, stoppage ratio, redemption-to-gross-sales by cap bucket"
+    construction_logic: "Retail fatigue hidden behind record SIP numbers"
+    extractor_module: "nsdl_sebi_amfi"
+    primary_source: "AMFI Monthly Mutual Fund & SIP Data"
+    source_format: "XLSX/PDF"
+    native_freq: "M"
+    release_schedule: "8th-12th of M+1"
+    expected_lag_days: 15
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D8_07_MF_CASH_SMID_CROWDING"
+    excel_row: 78
+    domain: "8. Capital Flows & Market Plumbing"
+    name: "Active MF cash % + top-25 SMID crowding"
+    construction_logic: "Cash below 3.5% means an air-pocket risk"
+    extractor_module: "nsdl_sebi_amfi"
+    primary_source: "AMFI/AMC Statutory Monthly Portfolio Disclosures"
+    source_format: "XLSX"
+    native_freq: "M"
+    release_schedule: "10th-15th of M+1"
+    expected_lag_days: 20
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D8_08_NET_SECONDARY_BID"
+    excel_row: 79
+    domain: "8. Capital Flows & Market Plumbing"
+    name: "Net secondary bid: domestic inflows minus IPO/QIP/OFS/blocks"
+    construction_logic: "Paper supply above 70% of inflows caps index upside"
+    extractor_module: "nsdl_sebi_amfi"
+    primary_source: "SEBI Monthly Capital Raised (IPO/QIP/OFS) + NSE/BSE Block Deals + DII"
+    source_format: "XLSX/CSV"
+    native_freq: "D/M"
+    release_schedule: "Daily blocks; Monthly SEBI Bulletin"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D8_09_RETAIL_LEVERAGE_MTF_FO"
+    excel_row: 80
+    domain: "8. Capital Flows & Market Plumbing"
+    name: "Retail leverage: MTF % of free float + F&O participant OI"
+    construction_logic: "MTF above 1.2% of free float means liquidation-cascade risk"
+    extractor_module: "nse_connector"
+    primary_source: "NSE Daily MTF Margin Trading Report + NSE F&O Participant OI"
+    source_format: "CSV"
+    native_freq: "D"
+    release_schedule: "Daily by 19:30 IST"
+    expected_lag_days: 3
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D8_10_DEMAT_ADDITIONS"
+    excel_row: 81
+    domain: "8. Capital Flows & Market Plumbing"
+    name: "Demat additions & new-investor breadth"
+    construction_logic: "Retail froth gauge"
+    extractor_module: "nsdl_sebi_amfi"
+    primary_source: "CDSL & NSDL Monthly Depository Account Statistics"
+    source_format: "HTML/PDF"
+    native_freq: "M"
+    release_schedule: "5th-10th of M+1"
+    expected_lag_days: 15
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D9_01_N500_CORE_EARNINGS"
+    excel_row: 82
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Nifty 500 revenue/EBITDA/PAT growth excluding BFSI and OMCs"
+    construction_logic: "The true core earnings cycle"
+    extractor_module: "corp_xbrl_basel"
+    primary_source: "NSE/BSE Quarterly Consolidated XBRL Filings (Nifty 50 -> 500)"
+    source_format: "XML/XBRL"
+    native_freq: "Q"
+    release_schedule: "Quarterly (T+45d post-quarter)"
+    expected_lag_days: 60
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D9_02_PAT_GDP_MCAP_GDP"
+    excel_row: 83
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "PAT/GDP decomposed (BFSI / energy / core) + M-cap/GDP"
+    construction_logic: "M-cap/GDP above 140% is only justified if core PAT share is rising"
+    extractor_module: "corp_xbrl_basel"
+    primary_source: "NSE/BSE XBRL PAT + Internal NSE Mcap + MOSPI Nominal GDP"
+    source_format: "XML/API"
+    native_freq: "Q"
+    release_schedule: "Quarterly (T+60d)"
+    expected_lag_days: 65
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D9_03_EARNINGS_QUALITY_CFO"
+    excel_row: 84
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Earnings quality: median CFO/EBITDA, working-capital days"
+    construction_logic: "CFO/EBITDA below 70% leads downgrades"
+    extractor_module: "corp_xbrl_basel"
+    primary_source: "NSE/BSE Half-Yearly/Annual Cash Flow & Balance Sheet XBRL"
+    source_format: "XML/XBRL"
+    native_freq: "H/A"
+    release_schedule: "May & Nov (T+60d)"
+    expected_lag_days: 185
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D9_04_LEVERAGE_ICR_CAPTIER"
+    excel_row: 85
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Leverage & ICR by cap tier"
+    construction_logic: "Small-cap ICR below 3x signals stress"
+    extractor_module: "corp_xbrl_basel"
+    primary_source: "NSE/BSE Consolidated Quarterly XBRL (Debt, EBITDA, Interest)"
+    source_format: "XML/XBRL"
+    native_freq: "Q"
+    release_schedule: "Quarterly (T+45d)"
+    expected_lag_days: 60
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D9_05_CAPEX_PROFIT_QUADRANT"
+    excel_row: 86
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Capex-to-profit-pool quadrant"
+    construction_logic: "Peak PAT share combined with a CWIP surge points to a coming ROCE crash"
+    extractor_module: "corp_xbrl_basel"
+    primary_source: "NSE/BSE Balance Sheet CWIP + Profit Pool XBRL"
+    source_format: "XML/XBRL"
+    native_freq: "H"
+    release_schedule: "May & Nov (T+60d)"
+    expected_lag_days: 185
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D9_06_BYEY_PB_IMPLIED_ROE"
+    excel_row: 87
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Bond-yield minus earnings-yield (BYEY) + P/B vs implied ROE"
+    construction_logic: "Strategic equity vs debt allocation"
+    extractor_module: "nse_connector"
+    primary_source: "Internal NSE Connector (P/E, P/B) + FBIL 10Y G-Sec + XBRL ROE"
+    source_format: "API/XLSX"
+    native_freq: "D/Q"
+    release_schedule: "Daily (NSE/FBIL); Quarterly (ROE)"
+    expected_lag_days: 3
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D9_07_VALUATION_BREADTH"
+    excel_row: 88
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Valuation breadth: % above 35x, median vs Nifty P/E, SMID relative P/B"
+    construction_logic: "Exposes froth hidden under the headline index"
+    extractor_module: "nse_connector"
+    primary_source: "Internal NSE Connector (Nifty 50/500/SMID P/E, P/B) + Stock Trailing EPS"
+    source_format: "API/XML"
+    native_freq: "D"
+    release_schedule: "Daily EOD"
+    expected_lag_days: 3
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: true
+    is_landing_top_kpi: false
+  - indicator_id: "D9_08_PROMOTER_SELL_PLEDGE"
+    excel_row: 89
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Promoter net selling + pledge index"
+    construction_logic: "Insider valuation-peak warning"
+    extractor_module: "corp_xbrl_basel"
+    primary_source: "NSE/BSE Quarterly Shareholding Pattern XBRL + Daily Block Deals"
+    source_format: "XML/CSV"
+    native_freq: "Q/D"
+    release_schedule: "Quarterly (T+21d); Daily blocks"
+    expected_lag_days: 25
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D9_09_PROMOTER_BUY_CLUSTERS"
+    excel_row: 90
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Promoter open-market buying clusters"
+    construction_logic: "One of the best cycle-bottom signals"
+    extractor_module: "nse_connector"
+    primary_source: "NSE/BSE SEBI PIT & SAST Insider Trading Disclosures"
+    source_format: "JSON/CSV"
+    native_freq: "D"
+    release_schedule: "Daily rolling"
+    expected_lag_days: 3
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D9_10_CONCALL_DIFFUSION"
+    excel_row: 91
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Concall diffusion: pricing power vs destocking/China"
+    construction_logic: "Bottom-up management consensus"
+    extractor_module: "corp_xbrl_basel"
+    primary_source: "NSE/BSE Corporate Announcements (Earnings Call Transcript PDFs)"
+    source_format: "PDF"
+    native_freq: "Q"
+    release_schedule: "Quarterly post-results"
+    expected_lag_days: 60
+    difficulty_rating: "Hard"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: false
+  - indicator_id: "D9_11_CAPE_SHILLER_PE"
+    excel_row: 92
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "CAPE ratio (Shiller P/E) — Nifty 50 / Nifty 500"
+    construction_logic: "Price divided by 10Y (or 7Y) average CPI-adjusted consolidated EPS; judge by historical percentile (above 80th pct flags cycle stretch, below 20th pct signals deep value)"
+    extractor_module: "nse_connector"
+    primary_source: "Internal NSE Index + 10Y Consolidated EPS + MOSPI CPI"
+    source_format: "API/JSON"
+    native_freq: "D/M/Q"
+    release_schedule: "Daily price; Monthly CPI; Quarterly EPS"
+    expected_lag_days: 3
+    difficulty_rating: "Medium"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: true
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: true
+  - indicator_id: "D9_12_BUFFET_MCAP_GDP"
+    excel_row: 93
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Buffet Indicator (Mcap to GDP)"
+    construction_logic: "Computed directly from primary source ratio/spread"
+    extractor_module: "nse_connector"
+    primary_source: "NSE Total Market Cap + MOSPI Nominal GDP (Trailing 4Q)"
+    source_format: "API/JSON"
+    native_freq: "D/Q"
+    release_schedule: "Daily Mcap; Quarterly GDP"
+    expected_lag_days: 3
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: true
+  - indicator_id: "D9_13_NIFTY_FWD_PE_1Y"
+    excel_row: 94
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Nifty Forward PE (1 Year)"
+    construction_logic: "Computed directly from primary source ratio/spread"
+    extractor_module: "manual_intake"
+    primary_source: "Consensus 1Y Forward EPS (Lead-approved monthly drop / license pitch)"
+    source_format: "CSV (Manual)"
+    native_freq: "M"
+    release_schedule: "Monthly (1st working day) — requires Lead sign-off"
+    expected_lag_days: 35
+    difficulty_rating: "Medium"
+    compliance_status: "MANUAL_UPLOAD_NEEDS_LEAD_APPROVAL"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: true
+  - indicator_id: "D9_14_BYEY_SPREAD"
+    excel_row: 95
+    domain: "9. Corporate Fundamentals & Valuation"
+    name: "Bond-yield minus earnings-yield spread"
+    construction_logic: "Computed directly from primary source ratio/spread"
+    extractor_module: "nse_connector"
+    primary_source: "FBIL 10Y G-Sec Yield minus Nifty 50 Earnings Yield (1/PE)"
+    source_format: "API/XLSX"
+    native_freq: "D"
+    release_schedule: "Daily EOD"
+    expected_lag_days: 3
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
+    base_year_sensitive: false
+    is_landing_3_per_domain: false
+    is_landing_top_kpi: true

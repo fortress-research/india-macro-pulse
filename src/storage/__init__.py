@@ -1,0 +1,1 @@
+"""DuckDB bitemporal storage layer."""

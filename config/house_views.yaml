@@ -1,0 +1,298 @@
+# India Macro Pulse — House Views, Analyst Commentary & Ratings
+# -----------------------------------------------------------------------------
+# STRICT SEPARATION RULE:
+# Analysts edit ONLY this file for conclusion headlines, sector ratings, and
+# Investment Committee (IC) commentary. All numeric series flow exclusively
+# from Bronze -> Silver (DuckDB) -> Gold JSON -> Dashboard & Monthly PDF Pack.
+# -----------------------------------------------------------------------------
+
+meta:
+  as_of: "2026-12-10"
+  quarter: "Q3 FY27"
+  desk: "India Macro & Sector Research"
+  baseline_default: "20y"
+
+headlines:
+  hl-regime:
+    text: "India remains in Goldilocks mid-expansion, edging closer to late-cycle"
+    owner: "A. Kulkarni"
+    review_needed: false
+  hl-cycle:
+    text: "Mid-cycle expansion leads at 58% probability as credit tightens"
+    owner: "Macro Desk"
+    review_needed: false
+  hl-temp:
+    text: "Warm risk appetite calls for valuation discipline, not defensive cash"
+    owner: "IC Desk"
+    review_needed: false
+  hl-er:
+    text: "Banks, Pharma, and IT offer the widest 10-year compounding runway"
+    owner: "IC Desk"
+    review_needed: false
+  hl-val:
+    text: "Headline Nifty 50 is reasonable, while Mid & Smallcaps sit at extremes"
+    owner: "V. Shah"
+    review_needed: true
+  hl-own:
+    text: "Domestic institutional ownership has structurally overtaken foreign holdings"
+    owner: "A. Kulkarni"
+    review_needed: false
+  hl-cotd:
+    text: "Structural SIP inflows keep absorbing FII outflows, muting index drawdowns"
+    owner: "A. Kulkarni"
+    review_needed: false
+  hl-lei:
+    text: "Leading indicators point to steady 6.5–7.0% growth with low recession risk"
+    owner: "Macro Desk"
+    review_needed: false
+  hl-leicomp:
+    text: "Order inflows and PMI lead; banking liquidity is the key drag"
+    owner: "Macro Desk"
+    review_needed: false
+  hl-realrate:
+    text: "Positive real policy rates above 2% leave room for shallow RBI easing"
+    owner: "Macro Desk"
+    review_needed: true
+  hl-corpbs:
+    text: "Clean corporate balance sheets distinguish this capex cycle from 2010–13"
+    owner: "S. Nair"
+    review_needed: false
+  hl-heatmap:
+    text: "Macro impulse favours Banks, Autos, and Pharma; tight liquidity weighs on Realty"
+    owner: "IC Desk"
+    review_needed: false
+  hl-scatter:
+    text: "Banks and Pharma sit in Quality compounders; Cap Goods priced tight"
+    owner: "IC Desk"
+    review_needed: false
+
+chart_of_the_day:
+  date: "2026-12-10"
+  author: "A. Kulkarni"
+  sector: "AMCs / Flows"
+  theme: "Financialisation"
+  headline: "Structural SIP inflows keep absorbing FII outflows, muting index drawdowns"
+  thesis: >-
+    Even with ₹38.2k Cr of foreign selling over the last 60 trading days, sticky
+    ₹25.8k Cr monthly household SIP commitments have anchored large-cap multiples
+    and compressed realized drawdown depth.
+  archive:
+    - date: "2026-12-10"
+      sector: "AMCs / Flows"
+      theme: "Financialisation"
+      author: "A. Kulkarni"
+      headline: "Structural SIP inflows keep absorbing FII outflows, muting index drawdowns"
+    - date: "2026-12-03"
+      sector: "Pharma"
+      theme: "Manufacturing & PLI"
+      author: "M. Rao"
+      headline: "US generic price erosion hits 10-year benign low, lifting Tier-1 gross margins"
+    - date: "2026-11-26"
+      sector: "Banks / NBFCs"
+      theme: "Credit-to-GDP"
+      author: "A. Kulkarni"
+      headline: "CD ratio above 81% separates CASA franchises from wholesale-funded lenders"
+    - date: "2026-11-19"
+      sector: "Cap Goods"
+      theme: "Energy transition"
+      author: "S. Nair"
+      headline: "Grid ckm additions lag solar MW by 38%, forcing multi-year HVDC tender wave"
+    - date: "2026-11-12"
+      sector: "Autos"
+      theme: "Premiumisation"
+      author: "R. Mehta"
+      headline: "SUV share crosses 56% of PV registrations, structurally lifting OEM EBITDA floors"
+
+sectors:
+  banks:
+    name: "Banks / NBFCs"
+    rating_6m: "Favorable"
+    rating_3y: "Favorable"
+    owner: "A. Kulkarni"
+    last_changed: "2026-11-14"
+    themes: ["Financialisation", "Formalisation"]
+    rationale: >-
+      P/B sits below 15-year mean with durable 16%+ ROEs and light FII ownership,
+      creating asymmetric 3–5Y compounding.
+    chart_headlines:
+      banks-cd: "Credit growth still outpaces deposits, favouring CASA-rich private banks"
+      banks-cdr: "System CD ratio above 81% caps wholesale-funded credit acceleration"
+      banks-mtf: "Retail margin leverage sits near cycle highs, warranting credit vigilance"
+      banks-nbfc: "NBFC reliance on bank borrowings remains elevated versus bond markets"
+      banks-fii: "Light FII positioning provides asymmetric upside on rate-cut inflection"
+      banks-pb: "Bank P/B trades below 15-year mean despite cleanest asset quality in decades"
+
+  capgoods:
+    name: "Cap Goods / Infra"
+    rating_6m: "Neutral"
+    rating_3y: "Favorable"
+    owner: "S. Nair"
+    last_changed: "2026-10-22"
+    themes: ["Infrastructure capex", "Manufacturing & PLI", "Energy transition"]
+    rationale: >-
+      Multi-year order books and power T&D capex are intact, but 89th %ile
+      valuations and MF crowding limit 6–12M upside.
+    chart_headlines:
+      cg-capex: "Public capex execution remains resilient post-election"
+      cg-ord: "Power T&D, railways, and defence drive order-book visibility"
+      cg-cem: "Physical material demand validates on-ground project execution"
+      cg-btb: "Three years of revenue visibility shields near-term earnings"
+      cg-obi: "Capacity utilisation above 75% supports gradual private capex crowding-in"
+      cg-pe: "Rich +1.5σ multiples demand entry-point selectivity"
+
+  autos:
+    name: "Autos"
+    rating_6m: "Favorable"
+    rating_3y: "Neutral"
+    owner: "R. Mehta"
+    last_changed: "2026-12-06"
+    themes: ["Premiumisation", "Energy transition"]
+    rationale: >-
+      Upgraded on Vahan 2W and tractor rural inflection alongside structural
+      SUV mix premiumisation.
+    chart_headlines:
+      auto-vah: "2W and tractor registrations confirm broadening rural recovery"
+      auto-fuel: "Steady transport fuel demand underpins CV and PV utilisation"
+      auto-wage: "Positive rural real wage growth supports entry-level 2W cycle"
+      auto-trac: "Healthy reservoirs are translating directly into farm mechanisation"
+      auto-suv: "Structural SUV premiumisation expands OEM margin floors"
+      auto-pe: "Reasonable multiple against 13.6% forward earnings growth"
+
+  fmcg:
+    name: "FMCG / Consumer"
+    rating_6m: "Neutral"
+    rating_3y: "Neutral"
+    owner: "P. Joshi"
+    last_changed: "2026-10-10"
+    themes: ["Premiumisation", "Formalisation"]
+    rationale: >-
+      Rural volumes are stabilising, but urban softness and 68th %ile multiples
+      cap near-term re-rating.
+    chart_headlines:
+      fm-wage: "Rural wage inflection is gradual rather than V-shaped"
+      fm-res: "Healthy reservoirs de-risk rabi farm incomes"
+      fm-food: "Moderating food inflation eases pressure on mass household wallets"
+      fm-vol: "Volume growth has bottomed but awaits urban discretionary pickup"
+      fm-in: "Benign raw materials protect gross margins"
+      fm-pe: "Defensives trade modestly above long-run average"
+
+  it:
+    name: "IT Services"
+    rating_6m: "Favorable"
+    rating_3y: "Favorable"
+    owner: "V. Shah"
+    last_changed: "2026-11-18"
+    themes: ["Formalisation"]
+    rationale: >-
+      US Services PMI and enterprise AI/cloud capex are thawing while valuations
+      sit back at median.
+    chart_headlines:
+      it-pmi: "Rebounding US services activity historically leads Indian IT revenue by 2Q"
+      it-cap: "Enterprise AI modernisation spend is shifting from pilots to production"
+      it-fx: "Orderly rupee depreciation provides a 50–60 bps EBIT margin cushion"
+      it-tcv: "BFSI discretionary deal wins have inflected positively"
+      it-pe: "Multiples have reset to median with 3%+ cash payout yield"
+      it-fii: "Under-owned by global funds despite improving US macro"
+
+  amcs:
+    name: "AMCs / Cap Mkts"
+    rating_6m: "Neutral"
+    rating_3y: "Favorable"
+    owner: "A. Kulkarni"
+    last_changed: "2026-11-01"
+    themes: ["Financialisation", "Demographics"]
+    rationale: >-
+      Decade-long financialisation tailwind is intact; near-term F&O curbs and
+      82nd %ile P/E warrant staggered entry.
+    chart_headlines:
+      am-mf: "Domestic institutional flows remain structurally sticky"
+      am-sip: "SIP book compounds at 24% YoY with low stoppage ratio"
+      am-nav: "Genuine net new household inflows drive AUM growth beyond beta"
+      am-dem: "Retail equity penetration continues broadening beyond Tier-1 cities"
+      am-adtv: "Cash market volumes stay resilient even as SEBI curbs F&O speculation"
+      am-pe: "Elevated multiples favour staggered accumulation on pullbacks"
+
+  realty:
+    name: "Real Estate"
+    rating_6m: "Unfavorable"
+    rating_3y: "Neutral"
+    owner: "S. Nair"
+    last_changed: "2026-11-28"
+    themes: ["Premiumisation", "Demographics"]
+    rationale: >-
+      Launch-to-absorption ratio and 86th %ile P/B signal late-cycle risk/reward
+      despite low inventory.
+    chart_headlines:
+      re-la: "New supply has caught up with absorption, capping price hikes"
+      re-inv: "Inventory remains low vs history but has stopped falling"
+      re-hl: "Mortgage growth moderated on sustained higher real rates"
+      re-sd: "Registration momentum holds in luxury (>₹1 Cr) segments"
+      re-rmr: "Elevated real mortgage rates weigh on mid-income affordability"
+      re-pb: "Valuations above +1σ leave limited margin of safety"
+
+  pharma:
+    name: "Pharma / Healthcare"
+    rating_6m: "Favorable"
+    rating_3y: "Favorable"
+    owner: "M. Rao"
+    last_changed: "2026-12-03"
+    themes: ["Demographics", "Manufacturing & PLI"]
+    rationale: >-
+      Benign US generic price erosion, domestic chronic compounding, and
+      sector-leading EPS revision breadth.
+    chart_headlines:
+      ph-ipm: "Domestic chronic therapies deliver predictable high-ROCE compounding"
+      ph-erosion: "US generic pricing has stabilised at its most constructive level since 2015"
+      ph-fda: "Clean USFDA inspection track record reduces binary regulatory overhang"
+      ph-api: "Soft Chinese KSM/API prices are expanding gross margins by 120–180 bps"
+      ph-rd: "Specialty and complex generic pipelines lift structural US margin profile"
+      ph-pe: "Valuations sit near 15-year mean despite 14.8% EPS growth"
+
+rating_audit_log:
+  - date: "2026-12-06"
+    sector: "Autos"
+    horizon: "6–12M"
+    action: "Neutral -> Favorable"
+    owner: "R. Mehta"
+    rationale: "Vahan 2W/tractor rural inflection"
+  - date: "2026-12-03"
+    sector: "Pharma / Healthcare"
+    horizon: "3–5Y"
+    action: "Reaffirmed Favorable"
+    owner: "M. Rao"
+    rationale: "US generic price erosion at 10Y best"
+  - date: "2026-11-28"
+    sector: "Real Estate"
+    horizon: "6–12M"
+    action: "Neutral -> Unfavorable"
+    owner: "S. Nair"
+    rationale: "Launch/absorption & P/B >+1σ"
+  - date: "2026-11-18"
+    sector: "IT Services"
+    horizon: "6–12M"
+    action: "Neutral -> Favorable"
+    owner: "V. Shah"
+    rationale: "US Services PMI & TCV trough"
+
+ic_notes:
+  regime_summary: >-
+    Goldilocks mid-expansion remains intact, but banking liquidity tightness
+    (system CD ratio >81%) and frothy SMID valuations require leaning into
+    large-cap quality compounders (Banks, Pharma, IT) rather than chasing beta.
+  top_risks:
+    - "Domestic credit / leverage overheat: system CD ratio above 80% and elevated MTF book."
+    - "Bifurcated market valuations: Midcap 150 and Smallcap 250 P/E above 90th percentile."
+    - "Forced-reaction bottlenecks: Power grid transmission lag (0.34 ckm/MW) and PV dealer inventory wedge."
+  inflection_headlines:
+    inf-1: "Agriculture (50%) and Rural Dev (56%) trail Q3 spend norm, signalling RE cuts or Q4 sprint"
+    inf-2: "Over 50% of Smallcap Industrial & EMS IPO/QIP capex proceeds remain unspent in cash"
+    inf-3: "Aged 2019–22 AIF vintages carry ₹2.9L Cr unexited overhang, capping SMID multiples"
+    inf-4: "PV factory dispatches outpaced Vahan retail by +11.4% over 3M, choking dealer yards"
+    inf-5: "Transmission adequacy dropped to 0.34 ckm/MW as solar additions outrun grid buildout"
+    inf-6: "Parivesh EC/CRZ clearances surged to ₹6.8L Cr, leading private commissioning by 4–6Q"
+    inf-7: "Round 10 & 11 CGD operators trail MWP targets at 62–66%, risking BG encashment"
+    inf-8: "Thermal coal stocks sit at 13.8 days — above critical 10d floor but below 22d norm"
+    inf-9: "Hyderabad (34%) and NCR (29%) show rising launch-over-absorption and completion lag"
+    inf-10: "MGNREGA unmet household demand climbed to 18.6%, pressuring states toward welfare pivot"
+    inf-11: "Urea & NPK availability are comfortable, but DAP trails pre-season requirement by −14%"
+    inf-12: "MoF Gazette duty conversions reached 78% in Specialty Chemicals and 71% in Flat Steel"
