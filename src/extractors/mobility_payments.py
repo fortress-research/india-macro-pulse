@@ -25,7 +25,13 @@ from typing import Any
 import pandas as pd
 import urllib3
 
-from src.extractors.base import ExtractorBundle, ObservationRecord, build_session, fetch_with_retry
+from src.extractors.base import (
+    ExtractorBundle,
+    ObservationRecord,
+    PartialExtractionError,
+    build_session,
+    fetch_with_retry,
+)
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
@@ -34,7 +40,7 @@ VAHAN_DASHBOARD_URL = "https://vahan.parivahan.gov.in/vahan4dashboard/vahan/view
 NPCI_UPI_URL = "https://www.npci.org.in/what-we-do/upi/product-statistics"
 NPCI_FASTAG_URL = "https://www.npci.org.in/what-we-do/netc-fastag/product-statistics"
 NPCI_NACH_URL = "https://www.npci.org.in/what-we-do/nach/product-statistics"
-IPA_PORTS_URL = "https://ipa.nic.in/"
+IPA_PORTS_URL = "http://ipa.nic.in/"
 DGCA_TRAFFIC_URL = "https://www.dgca.gov.in/digigov-portal/?page=jsp/dgca/InventoryList/dataReports/aviationDataStatistics/airTransport/domestic/traffic/index.html"
 
 # Constant-state panel excluding late-joining/intermittent reporting states (AP, MP, LD, TS)
@@ -56,7 +62,7 @@ def _parse_float(val: Any) -> float | None:
 def parse_vahan_table_html(html: str, *, obs_date: dt.date | None = None) -> list[ObservationRecord]:
     """Parse Vahan vehicle-class summary HTML table into 2W, PV, Tractor, and CV series."""
     obs_date = obs_date or dt.date.today()
-    tables = pd.read_html(io.StringIO(html))
+    tables = pd.read_html(io.StringIO(html), flavor="lxml")
     buckets = {
         "VAHAN_2W_REGISTRATIONS": 0.0,
         "VAHAN_PV_REGISTRATIONS": 0.0,
@@ -123,7 +129,7 @@ def _extract_vahan_playwright() -> ExtractorBundle:
 
 def _extract_npci_table(session: Any, url: str, series_prefix: str, filename_prefix: str) -> ExtractorBundle:
     resp = fetch_with_retry(url, session=session, timeout=25)
-    tables = pd.read_html(io.StringIO(resp.text))
+    tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
     if not tables:
         raise ValueError(f"NPCI page {url} returned zero HTML tables")
 
@@ -223,7 +229,8 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         session.close()
 
     if errors:
-        raise RuntimeError(
-            f"mobility_payments failed on {len(errors)} primary feed(s): " + " | ".join(errors)
+        raise PartialExtractionError(
+            f"mobility_payments failed on {len(errors)} primary feed(s): " + " | ".join(errors),
+            bundles=bundles,
         )
     return bundles

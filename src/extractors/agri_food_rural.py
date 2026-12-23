@@ -25,14 +25,20 @@ import pandas as pd
 import pdfplumber
 import urllib3
 
-from src.extractors.base import ExtractorBundle, ObservationRecord, build_session, fetch_with_retry
+from src.extractors.base import (
+    ExtractorBundle,
+    ObservationRecord,
+    PartialExtractionError,
+    build_session,
+    fetch_with_retry,
+)
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
 
 CWC_RESERVOIR_URLS = (
-    "https://cwc.gov.in/reservoir-storage-bulletin",
-    "https://cwc.gov.in/en/reservoir-storage",
+    "https://cwc.gov.in/en/reservoir-level-storage-bulletin",
+    "https://cwc.gov.in/reservoir-level-storage-bulletin",
 )
 DCA_FOOD_URL = "https://fcainfoweb.nic.in/reports/report_menu_web.aspx"
 FCI_STOCKS_URL = "https://fci.gov.in/stocks.php?view=46"
@@ -117,7 +123,7 @@ def _extract_cwc_reservoir(session: Any) -> ExtractorBundle:
 
 def _extract_fci_stocks(session: Any) -> ExtractorBundle:
     resp = fetch_with_retry(FCI_STOCKS_URL, session=session, timeout=25)
-    tables = pd.read_html(io.StringIO(resp.text))
+    tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
     records: list[ObservationRecord] = []
     obs_date = dt.date.today().replace(day=1) - dt.timedelta(days=1)
 
@@ -152,7 +158,7 @@ def _extract_fci_stocks(session: Any) -> ExtractorBundle:
 
 def _extract_dca_food(session: Any) -> ExtractorBundle:
     resp = fetch_with_retry(DCA_FOOD_URL, session=session, timeout=25)
-    tables = pd.read_html(io.StringIO(resp.text))
+    tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
     targets = {
         "tomato": "DCA_RETAIL_TOMATO_INR_KG",
         "onion": "DCA_RETAIL_ONION_INR_KG",
@@ -206,7 +212,8 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         session.close()
 
     if errors:
-        raise RuntimeError(
-            f"agri_food_rural failed on {len(errors)} primary feed(s): " + " | ".join(errors)
+        raise PartialExtractionError(
+            f"agri_food_rural failed on {len(errors)} primary feed(s): " + " | ".join(errors),
+            bundles=bundles,
         )
     return bundles

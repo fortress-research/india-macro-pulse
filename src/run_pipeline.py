@@ -21,7 +21,7 @@ from typing import Any
 
 import yaml
 
-from src.extractors.base import ExtractorBundle, archive_bronze
+from src.extractors.base import ExtractorBundle, PartialExtractionError, archive_bronze
 from src.storage.duckdb_store import MacroStore, sha256_bytes
 
 logging.basicConfig(
@@ -208,6 +208,25 @@ def run_pipeline(
                     mod_name,
                     inserted,
                     revisions,
+                )
+            except PartialExtractionError as exc:
+                failures += 1
+                if exc.bundles:
+                    inserted, revisions = ingest_bundles(store, run_id, mod_name, exc.bundles, run_date=today)
+                    logger.warning(
+                        "PARTIAL_FAILURE: %s | ingested rows=%d revisions=%d | error=%s",
+                        mod_name,
+                        inserted,
+                        revisions,
+                        exc,
+                    )
+                else:
+                    logger.error("FAILED: %s — %s", mod_name, exc)
+                store.log_run(
+                    run_id=run_id,
+                    module_name=mod_name,
+                    status="FAILED",
+                    error_message=str(exc),
                 )
             except Exception as exc:
                 failures += 1

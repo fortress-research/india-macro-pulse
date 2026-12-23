@@ -57,6 +57,18 @@ class ExtractorBundle(TypedDict):
     notes: NotRequired[str]
 
 
+class PartialExtractionError(RuntimeError):
+    """
+    Raised by multi-feed extractors when some primary sub-feeds succeeded and others failed.
+    Allows `run_pipeline.py` to persist the valid Bronze/Silver bundles while STILL logging
+    `status='FAILED'` loudly and returning exit code 1.
+    """
+
+    def __init__(self, message: str, *, bundles: list[ExtractorBundle]) -> None:
+        super().__init__(message)
+        self.bundles = bundles
+
+
 def build_session(extra_headers: Mapping[str, str] | None = None) -> requests.Session:
     """Create a configured requests.Session with standard browser-like User-Agent headers."""
     session = requests.Session()

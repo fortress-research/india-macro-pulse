@@ -22,7 +22,13 @@ from urllib.parse import urljoin
 import pdfplumber
 import urllib3
 
-from src.extractors.base import ExtractorBundle, ObservationRecord, build_session, fetch_with_retry
+from src.extractors.base import (
+    ExtractorBundle,
+    ObservationRecord,
+    PartialExtractionError,
+    build_session,
+    fetch_with_retry,
+)
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
@@ -164,7 +170,8 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         session.close()
 
     if errors:
-        raise RuntimeError(
-            f"infra_rera_cra failed on {len(errors)} primary feed(s): " + " | ".join(errors)
+        raise PartialExtractionError(
+            f"infra_rera_cra failed on {len(errors)} primary feed(s): " + " | ".join(errors),
+            bundles=bundles,
         )
     return bundles

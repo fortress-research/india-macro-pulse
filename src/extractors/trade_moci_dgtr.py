@@ -28,12 +28,18 @@ import pandas as pd
 import pdfplumber
 import urllib3
 
-from src.extractors.base import ExtractorBundle, ObservationRecord, build_session, fetch_with_retry
+from src.extractors.base import (
+    ExtractorBundle,
+    ObservationRecord,
+    PartialExtractionError,
+    build_session,
+    fetch_with_retry,
+)
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
 
-TRADESTAT_URL = "https://tradestat.commerce.gov.in/meidb/comq.asp?ie=i"
+TRADESTAT_URL = "https://tradestat.commerce.gov.in/eidb/commodity_wise_import"
 DPIIT_FDI_URL = "https://dpiit.gov.in/publications/fdi-statistics"
 DGTR_NOTIF_URL = "https://www.dgtr.gov.in/anti-dumping-cases"
 
@@ -53,7 +59,7 @@ def _parse_float(val: Any) -> float | None:
 def parse_tradestat_hs_html(html: str, *, obs_date: dt.date | None = None) -> list[ObservationRecord]:
     """Parse MoCI TradeStat HS-chapter table for HS 84 (Machinery) & HS 85 (Electrical) imports."""
     obs_date = obs_date or (dt.date.today().replace(day=1) - dt.timedelta(days=1))
-    tables = pd.read_html(io.StringIO(html))
+    tables = pd.read_html(io.StringIO(html), flavor="lxml")
     records: list[ObservationRecord] = []
 
     for tbl in tables:
@@ -128,7 +134,7 @@ def _extract_dpiit_fdi(session: Any) -> ExtractorBundle:
 
 def _extract_dgtr_pipeline(session: Any) -> ExtractorBundle:
     resp = fetch_with_retry(DGTR_NOTIF_URL, session=session, timeout=25)
-    tables = pd.read_html(io.StringIO(resp.text))
+    tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
     if not tables:
         raise ValueError("DGTR anti-dumping cases portal returned zero HTML tables")
     total_cases = sum(len(t) for t in tables)
@@ -171,7 +177,8 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         session.close()
 
     if errors:
-        raise RuntimeError(
-            f"trade_moci_dgtr failed on {len(errors)} primary feed(s): " + " | ".join(errors)
+        raise PartialExtractionError(
+            f"trade_moci_dgtr failed on {len(errors)} primary feed(s): " + " | ".join(errors),
+            bundles=bundles,
         )
     return bundles
