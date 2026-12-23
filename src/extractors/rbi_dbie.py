@@ -1,0 +1,383 @@
+"""
+India Macro Pulse — Wave 2 Extractor: RBI Monthly Bulletin & Current Statistics (DBIE Primary Excel)
+Primary Source: Reserve Bank of India (https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx)
+Extracts official unblocked RBI Excel workbooks:
+  - Table 4A: RBI Net FX Forward Book (Total & maturity buckets, US$ Mn)
+  - Table 6:  Money Stock Measures (Currency with Public, Demand Deposits, Time Deposits, M1, M3)
+  - Table 11: Reserve Money (M0) & Currency in Circulation (CIC)
+  - Table 15: Sectoral Deployment of Gross Bank Credit (Non-food, Industry, MSME, Services, NBFCs, Personal)
+  - Table 33: Weekly Foreign Exchange Reserves (Total, FCA, Gold, SDRs in US$ Mn)
+  - Table 37: 40-Currency Trade-Weighted & Export-Weighted NEER / REER (Base 2015-16=100)
+  - Table 40: Quarterly Overall Balance of Payments (Current Account Balance, Services Exports/Net, US$ Mn)
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import io
+import logging
+import re
+from typing import Any
+
+import openpyxl
+
+from src.extractors.base import (
+    ExtractorBundle,
+    ObservationRecord,
+    PartialExtractionError,
+    build_session,
+    fetch_with_retry,
+)
+
+logger = logging.getLogger(__name__)
+
+RBI_BULLETIN_URL = "https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx"
+
+
+def _parse_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    s = str(val).replace(",", "").strip()
+    if not s or s.lower() in {"-", "na", "n/a", "nil", ".."}:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _month_end(year: int, month: int) -> dt.date:
+    if month == 12:
+        return dt.date(year, 12, 31)
+    return dt.date(year, month + 1, 1) - dt.timedelta(days=1)
+
+
+def _find_table_url(bulletin_html: str, table_prefix: str) -> str:
+    pat = rf"https://rbidocs\.rbi\.org\.in/rdocs/Bulletin/DOCs/{re.escape(table_prefix)}T_[^\s\"'<>]+\.XLSX"
+    m = re.search(pat, bulletin_html, re.I)
+    if not m:
+        raise ValueError(f"RBI Bulletin Table {table_prefix} XLSX link not found")
+    return m.group(0)
+
+
+def _load_rows(raw_bytes: bytes) -> list[tuple[Any, ...]]:
+    wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+    try:
+        ws = wb[wb.sheetnames[0]]
+        return list(ws.iter_rows(values_only=True))
+    finally:
+        wb.close()
+
+
+def _detect_latest_month_date(rows: list[tuple[Any, ...]]) -> dt.date:
+    header_text = " ".join(str(c) for r in rows[:7] for c in r if c is not None)
+    m_full = re.search(r"As on\s+([A-Za-z]+\s+\d{1,2},\s*20\d{2})", header_text, re.I)
+    if m_full:
+        try:
+            return dt.datetime.strptime(m_full.group(1).replace("  ", " "), "%B %d, %Y").date()
+        except ValueError:
+            pass
+    yrs = [int(y) for y in re.findall(r"\b(20\d{2})\b", header_text)]
+    mons = re.findall(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\b", header_text)
+    if yrs and mons:
+        try:
+            d = dt.datetime.strptime(f"{mons[-1]} {max(yrs)}", "%b %Y").date()
+            return _month_end(d.year, d.month)
+        except ValueError:
+            pass
+    return dt.date.today().replace(day=1) - dt.timedelta(days=1)
+
+
+def _extract_t4a_forwards(session: Any, html: str) -> ExtractorBundle:
+    url = _find_table_url(html, "4A")
+    resp = fetch_with_retry(url, session=session, timeout=30)
+    rows = _load_rows(resp.content)
+    obs_date = _detect_latest_month_date(rows)
+
+    records: list[ObservationRecord] = []
+    for row in rows:
+        lbl = next((str(c).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        if lbl.startswith("total"):
+            nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
+            if len(nums) >= 3:
+                records.append({"series_id": "RBI_NET_FX_FORWARD_BOOK", "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+                records.append({"series_id": "RBI_FX_FORWARD_LONG_USD_MN", "obs_date": obs_date, "value": nums[-3], "base_year": "NA"})
+                records.append({"series_id": "RBI_FX_FORWARD_SHORT_USD_MN", "obs_date": obs_date, "value": nums[-2], "base_year": "NA"})
+            break
+
+    if not records:
+        raise ValueError("RBI Table 4A (Forward Book) parsed zero rows")
+    return {
+        "filename": f"rbi_t4a_forwards_{obs_date.isoformat()}.xlsx",
+        "raw_bytes": resp.content,
+        "native_freq": "M",
+        "records": records,
+        "source_url": url,
+    }
+
+
+def _extract_t6_money_stock(session: Any, html: str) -> ExtractorBundle:
+    url = _find_table_url(html, "6")
+    resp = fetch_with_retry(url, session=session, timeout=30)
+    rows = _load_rows(resp.content)
+    obs_date = _detect_latest_month_date(rows)
+
+    targets = [
+        ("1. currency with the public", "RBI_CURRENCY_WITH_PUBLIC_CR"),
+        ("2.1 demand deposits", "RBI_DEMAND_DEPOSITS_CR"),
+        ("3. time deposits", "RBI_TIME_DEPOSITS_CR"),
+        ("m1", "RBI_M1_MONEY_SUPPLY"),
+        ("m3", "RBI_M3_MONEY_SUPPLY"),
+    ]
+    records: list[ObservationRecord] = []
+    seen: set[str] = set()
+    for row in rows:
+        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        for prefix, s_id in targets:
+            if (lbl.startswith(prefix) or f" {prefix} " in f" {lbl} ") and s_id not in seen:
+                nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
+                if nums:
+                    records.append({"series_id": s_id, "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+                    seen.add(s_id)
+                break
+
+    if not records:
+        raise ValueError("RBI Table 6 (Money Stock) parsed zero rows")
+    return {
+        "filename": f"rbi_t6_money_stock_{obs_date.isoformat()}.xlsx",
+        "raw_bytes": resp.content,
+        "native_freq": "F",
+        "records": records,
+        "source_url": url,
+    }
+
+
+def _extract_t11_reserve_money(session: Any, html: str) -> ExtractorBundle:
+    url = _find_table_url(html, "11")
+    resp = fetch_with_retry(url, session=session, timeout=30)
+    rows = _load_rows(resp.content)
+    obs_date = _detect_latest_month_date(rows)
+
+    targets = [
+        ("reserve money", "RBI_M0_RESERVE_MONEY_CR"),
+        ("1.1 currency in circulation", "RBI_CIC_WEEKLY"),
+        ("1.2 bankers", "RBI_BANKERS_DEPOSITS_CR"),
+    ]
+    records: list[ObservationRecord] = []
+    seen: set[str] = set()
+    for row in rows:
+        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        for prefix, s_id in targets:
+            if lbl.startswith(prefix) and s_id not in seen:
+                nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
+                if nums:
+                    records.append({"series_id": s_id, "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+                    seen.add(s_id)
+                break
+
+    if not records:
+        raise ValueError("RBI Table 11 (Reserve Money / CIC) parsed zero rows")
+    return {
+        "filename": f"rbi_t11_reserve_money_{obs_date.isoformat()}.xlsx",
+        "raw_bytes": resp.content,
+        "native_freq": "W",
+        "records": records,
+        "source_url": url,
+    }
+
+
+def _extract_t15_sectoral_credit(session: Any, html: str) -> ExtractorBundle:
+    url = _find_table_url(html, "15")
+    resp = fetch_with_retry(url, session=session, timeout=30)
+    rows = _load_rows(resp.content)
+    obs_date = _detect_latest_month_date(rows)
+
+    # Row nums: [Mar31, PrevYrSep, Aug, Sep, FY_growth%, YoY_growth%]
+    targets = [
+        ("i. bank credit", "RBI_TOTAL_BANK_CREDIT_CR", "RBI_TOTAL_BANK_CREDIT_YOY"),
+        ("iii. non-food credit", "RBI_NON_FOOD_CREDIT_CR", "RBI_NON_FOOD_CREDIT_YOY"),
+        ("2. industry", "RBI_CREDIT_MANUFACTURING", "RBI_CREDIT_INDUSTRY_YOY"),
+        ("2.1 micro and small", "RBI_CREDIT_MICRO_SMALL_CR", "RBI_CREDIT_MICRO_SMALL_YOY"),
+        ("3. services", "RBI_CREDIT_SERVICES_CR", "RBI_CREDIT_SERVICES_YOY"),
+        ("4. personal loans", "RBI_CREDIT_PERSONAL_CR", "RBI_CREDIT_PERSONAL_YOY"),
+    ]
+    records: list[ObservationRecord] = []
+    seen: set[str] = set()
+    non_food_yoy: float | None = None
+    personal_yoy: float | None = None
+
+    for row in rows:
+        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        for prefix, cr_id, yoy_id in targets:
+            if lbl.startswith(prefix) and cr_id not in seen:
+                nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
+                if len(nums) >= 6:
+                    records.append({"series_id": cr_id, "obs_date": obs_date, "value": nums[3], "base_year": "NA"})
+                    records.append({"series_id": yoy_id, "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+                    seen.add(cr_id)
+                    if cr_id == "RBI_NON_FOOD_CREDIT_CR":
+                        non_food_yoy = nums[-1]
+                    elif cr_id == "RBI_CREDIT_PERSONAL_CR":
+                        personal_yoy = nums[-1]
+                break
+
+    if non_food_yoy is not None and personal_yoy is not None:
+        records.append(
+            {
+                "series_id": "RBI_UNSECURED_RETAIL_GAP",
+                "obs_date": obs_date,
+                "value": round((personal_yoy - non_food_yoy) * 100.0, 2),  # bps
+                "base_year": "NA",
+            }
+        )
+
+    if not records:
+        raise ValueError("RBI Table 15 (Sectoral Credit) parsed zero rows")
+    return {
+        "filename": f"rbi_t15_sectoral_credit_{obs_date.isoformat()}.xlsx",
+        "raw_bytes": resp.content,
+        "native_freq": "M",
+        "records": records,
+        "source_url": url,
+    }
+
+
+def _extract_t33_fx_reserves(session: Any, html: str) -> ExtractorBundle:
+    url = _find_table_url(html, "33")
+    resp = fetch_with_retry(url, session=session, timeout=30)
+    rows = _load_rows(resp.content)
+    obs_date = _detect_latest_month_date(rows)
+
+    records: list[ObservationRecord] = []
+    current_section: str | None = None
+    seen: set[str] = set()
+    for row in rows:
+        non_empty = [str(c).strip() for c in row[:4] if c is not None and str(c).strip()]
+        if not non_empty:
+            continue
+        first_l = non_empty[0].lower()
+        if first_l.startswith("1. total reserves"):
+            current_section = "RBI_FX_RESERVES_USD_BN"
+        elif first_l.startswith("1.1 foreign currency"):
+            current_section = "RBI_FX_FCA_USD_BN"
+        elif first_l.startswith("1.2 gold"):
+            current_section = "RBI_FX_GOLD_USD_BN"
+
+        if current_section and current_section not in seen and any("us $ million" in x.lower() for x in non_empty):
+            nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
+            if nums:
+                # Convert US$ Million -> US$ Billion
+                records.append({"series_id": current_section, "obs_date": obs_date, "value": round(nums[-1] / 1000.0, 3), "base_year": "NA"})
+                seen.add(current_section)
+                current_section = None
+
+    if not records:
+        raise ValueError("RBI Table 33 (FX Reserves) parsed zero rows")
+    return {
+        "filename": f"rbi_t33_fx_reserves_{obs_date.isoformat()}.xlsx",
+        "raw_bytes": resp.content,
+        "native_freq": "W",
+        "records": records,
+        "source_url": url,
+    }
+
+
+def _extract_t37_reer_neer(session: Any, html: str) -> ExtractorBundle:
+    url = _find_table_url(html, "37")
+    resp = fetch_with_retry(url, session=session, timeout=30)
+    rows = _load_rows(resp.content)
+    obs_date = _detect_latest_month_date(rows)
+
+    records: list[ObservationRecord] = []
+    seen: set[str] = set()
+    for row in rows:
+        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        if lbl.startswith("1.1 neer") and "RBI_NEER_40CCY" not in seen:
+            nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
+            if nums:
+                records.append({"series_id": "RBI_NEER_40CCY", "obs_date": obs_date, "value": nums[-1], "base_year": "2015-16"})
+                seen.add("RBI_NEER_40CCY")
+        elif lbl.startswith("1.2 reer") and "RBI_REER_40CCY" not in seen:
+            nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
+            if nums:
+                records.append({"series_id": "RBI_REER_40CCY", "obs_date": obs_date, "value": nums[-1], "base_year": "2015-16"})
+                seen.add("RBI_REER_40CCY")
+
+    if not records:
+        raise ValueError("RBI Table 37 (REER/NEER) parsed zero rows")
+    return {
+        "filename": f"rbi_t37_reer_neer_{obs_date.isoformat()}.xlsx",
+        "raw_bytes": resp.content,
+        "native_freq": "M",
+        "records": records,
+        "source_url": url,
+    }
+
+
+def _extract_t40_bop(session: Any, html: str) -> ExtractorBundle:
+    url = _find_table_url(html, "40")
+    resp = fetch_with_retry(url, session=session, timeout=30)
+    rows = _load_rows(resp.content)
+    obs_date = _detect_latest_month_date(rows)
+
+    records: list[ObservationRecord] = []
+    seen: set[str] = set()
+    for row in rows:
+        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        if lbl.startswith("1. current account") and "RBI_CAD_USD_MN" not in seen:
+            nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
+            if nums:
+                records.append({"series_id": "RBI_CAD_USD_MN", "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+                seen.add("RBI_CAD_USD_MN")
+        elif lbl.startswith("1.2.1 services") and "RBI_SERVICES_EXPORTS_USD_MN" not in seen:
+            nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
+            if len(nums) >= 6:
+                records.append({"series_id": "RBI_SERVICES_EXPORTS_USD_MN", "obs_date": obs_date, "value": nums[3], "base_year": "NA"})
+                records.append({"series_id": "RBI_SERVICES_NET_USD_MN", "obs_date": obs_date, "value": nums[5], "base_year": "NA"})
+                seen.add("RBI_SERVICES_EXPORTS_USD_MN")
+
+    if not records:
+        raise ValueError("RBI Table 40 (BoP) parsed zero rows")
+    return {
+        "filename": f"rbi_t40_bop_{obs_date.isoformat()}.xlsx",
+        "raw_bytes": resp.content,
+        "native_freq": "Q",
+        "records": records,
+        "source_url": url,
+    }
+
+
+def extract(mode: str = "daily") -> list[ExtractorBundle]:
+    """Extract all core RBI Monthly Bulletin Excel workbooks (4A, 6, 11, 15, 33, 37, 40)."""
+    session = build_session()
+    bundles: list[ExtractorBundle] = []
+    errors: list[str] = []
+
+    try:
+        bulletin_html = fetch_with_retry(RBI_BULLETIN_URL, session=session, timeout=25).text
+        tasks = [
+            ("RBI T4A Forwards", lambda: _extract_t4a_forwards(session, bulletin_html)),
+            ("RBI T6 Money Stock", lambda: _extract_t6_money_stock(session, bulletin_html)),
+            ("RBI T11 Reserve Money", lambda: _extract_t11_reserve_money(session, bulletin_html)),
+            ("RBI T15 Sectoral Credit", lambda: _extract_t15_sectoral_credit(session, bulletin_html)),
+            ("RBI T33 FX Reserves", lambda: _extract_t33_fx_reserves(session, bulletin_html)),
+            ("RBI T37 REER/NEER", lambda: _extract_t37_reer_neer(session, bulletin_html)),
+            ("RBI T40 Balance of Payments", lambda: _extract_t40_bop(session, bulletin_html)),
+        ]
+        for name, fn in tasks:
+            try:
+                b = fn()
+                bundles.append(b)
+                logger.info("%s -> %d rows", name, len(b["records"]))
+            except Exception as exc:
+                logger.error("rbi_dbie sub-feed FAILED [%s]: %s", name, exc)
+                errors.append(f"{name}: {exc}")
+    finally:
+        session.close()
+
+    if errors:
+        raise PartialExtractionError(
+            f"rbi_dbie failed on {len(errors)} table(s): " + " | ".join(errors),
+            bundles=bundles,
+        )
+    return bundles

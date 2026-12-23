@@ -92,7 +92,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D4_10_CIC_GROWTH": IndicatorSpec("yoy", "RBI_CIC_WEEKLY"),
     # Domain 5: Banking & Credit Cycle
     "D5_01_SCB_CREDIT_DEPOSIT_CD": IndicatorSpec("level", "RBI_SCB_CD_RATIO"),
-    "D5_02_SECTORAL_CREDIT_REAL_MFG": IndicatorSpec("yoy", "RBI_CREDIT_MANUFACTURING"),
+    "D5_02_SECTORAL_CREDIT_REAL_MFG": IndicatorSpec("level", "RBI_CREDIT_INDUSTRY_YOY"),
     "D5_03_UNSECURED_RETAIL_GAP": IndicatorSpec("level", "RBI_UNSECURED_RETAIL_GAP"),
     "D5_04_NBFC_CREDIT_MATURITY_WALL": IndicatorSpec("level", "NSDL_NBFC_SUB1Y_MATURITY"),
     "D5_05_CORP_BOND_SPREADS": IndicatorSpec("level", "NSE_AA_AAA_SPREAD_BPS"),
@@ -114,8 +114,8 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D6_10_DISCOM_PRAAPTI_ACS_ARR": IndicatorSpec("level", "PRAAPTI_DISCOM_OVERDUES_CR"),
     # Domain 7: External Sector & Currency
     "D7_01_NONG_TRADE": IndicatorSpec("level", "MOCI_NONG_EXPORTS_USD_MN"),
-    "D7_02_SERVICES_EXPORTS_GCC": IndicatorSpec("yoy", "RBI_SERVICES_EXPORTS_USD_MN"),
-    "D7_03_EXTERNAL_SOLVENCY_COMPOSITE": IndicatorSpec("level", "RBI_CAD_PCT_GDP"),
+    "D7_02_SERVICES_EXPORTS_GCC": IndicatorSpec("level", "RBI_SERVICES_EXPORTS_USD_MN"),
+    "D7_03_EXTERNAL_SOLVENCY_COMPOSITE": IndicatorSpec("level", "RBI_CAD_USD_MN"),
     "D7_04_WEEKLY_FX_RESERVES": IndicatorSpec("level", "RBI_FX_RESERVES_USD_BN"),
     "D7_05_REER_NEER_CNYINR": IndicatorSpec("ratio", "FRED_DEXINUS", "FRED_DEXCHUS"),
     "D7_06_INDIAN_CRUDE_INR": IndicatorSpec("product", "FRED_DCOILBRENTEU", "FRED_DEXINUS"),
@@ -128,7 +128,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D8_02_FPI_COUNTRY_AUC": IndicatorSpec("level", "NSDL_FPI_STICKY_AUC_PCT"),
     "D8_03_GLOBAL_RISK_APPETITE": IndicatorSpec("level", "FRED_DFII10"),
     "D8_04_DAILY_DII_MF_INS": IndicatorSpec("level", "NSE_DII_NET_CR"),
-    "D8_05_MF_IMPLIED_FLOWS": IndicatorSpec("level", "AMFI_MF_IMPLIED_FLOWS_CR"),
+    "D8_05_MF_IMPLIED_FLOWS": IndicatorSpec("level", "AMFI_NAV_MEDIAN_INDEX"),
     "D8_06_SIP_STOPPAGE_REDEMPTION": IndicatorSpec("level", "AMFI_SIP_GROSS_CR"),
     "D8_07_MF_CASH_SMID_CROWDING": IndicatorSpec("level", "AMFI_ACTIVE_MF_CASH_PCT"),
     "D8_08_NET_SECONDARY_BID": IndicatorSpec("level", "NSE_BLOCK_DEALS_VAL_CR"),
