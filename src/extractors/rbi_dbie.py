@@ -32,6 +32,7 @@ from src.extractors.base import (
 logger = logging.getLogger(__name__)
 
 RBI_BULLETIN_URL = "https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx"
+FRED_INDIA_POLICY_RATE_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=IRSTCI01INM156N"
 
 
 def _parse_float(val: Any) -> float | None:
@@ -481,6 +482,36 @@ def _extract_t22_wpi_2022(session: Any, html: str) -> ExtractorBundle:
     }
 
 
+def _extract_india_policy_rate_history() -> ExtractorBundle:
+    """Fetch full multi-decade monthly India central bank policy rate history (OECD/RBI via FRED)."""
+    sess = build_session({"User-Agent": "IndiaMacroPulse/0.1 (Python requests)"})
+    try:
+        resp = fetch_with_retry(FRED_INDIA_POLICY_RATE_URL, session=sess, timeout=40)
+        records: list[ObservationRecord] = []
+        for ln in resp.text.splitlines()[1:]:
+            parts = ln.split(",")
+            if len(parts) < 2 or not parts[1].strip() or parts[1].strip() == ".":
+                continue
+            try:
+                d = dt.date.fromisoformat(parts[0].strip())
+                obs_date = _month_end(d.year, d.month)
+                val = float(parts[1].strip())
+            except ValueError:
+                continue
+            records.append({"series_id": "RBI_POLICY_REPO_RATE", "obs_date": obs_date, "value": val, "base_year": "NA"})
+        if not records:
+            raise ValueError("FRED India policy rate history returned zero observations")
+        return {
+            "filename": "rbi_policy_rate_monthly_history.csv",
+            "raw_bytes": resp.content,
+            "native_freq": "M",
+            "records": records,
+            "source_url": FRED_INDIA_POLICY_RATE_URL,
+        }
+    finally:
+        sess.close()
+
+
 def _extract_t29_commercial_paper(session: Any, html: str) -> ExtractorBundle:
     url = _find_table_url(html, "29")
     resp = fetch_with_retry(url, session=session, timeout=30)
@@ -527,6 +558,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
             ("RBI T33 FX Reserves", lambda: _extract_t33_fx_reserves(session, bulletin_html)),
             ("RBI T37 REER/NEER", lambda: _extract_t37_reer_neer(session, bulletin_html)),
             ("RBI T40 Balance of Payments", lambda: _extract_t40_bop(session, bulletin_html)),
+            ("RBI Policy Rate History (OECD/FRED)", _extract_india_policy_rate_history),
         ]
         for name, fn in tasks:
             try:

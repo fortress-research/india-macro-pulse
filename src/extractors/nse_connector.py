@@ -539,8 +539,8 @@ def _parse_ind_close_csv(raw_bytes: bytes, fallback_date: dt.date) -> list[Obser
 
 
 def _extract_public_index_archive(session: requests.Session, *, mode: str) -> list[ExtractorBundle]:
-    """Backfill up to 30 trading days of official NSE index close/PE/PB/DY CSVs."""
-    lookback = 30 if mode == "backfill" else 5
+    """Backfill up to 60 trading days of official NSE index close/PE/PB/DY CSVs."""
+    lookback = 60 if mode == "backfill" else 5
     bundles: list[ExtractorBundle] = []
     for day in recent_weekdays(lookback):
         ddmmyyyy = day.strftime("%d%m%Y")

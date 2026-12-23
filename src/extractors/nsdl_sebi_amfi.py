@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 AMFI_NAV_URL = "https://www.amfiindia.com/spages/NAVAll.txt"
 NSDL_FPI_LATEST_URL = "https://www.fpi.nsdl.co.in/web/Reports/Latest.aspx"
+NSDL_FPI_YEARWISE_URL = "https://www.fpi.nsdl.co.in/web/Reports/Yearwise.aspx?RptType=5"
 RBI_BULLETIN_URL = "https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx"
 
 
@@ -186,19 +187,57 @@ def _extract_rbi_capital_issues_t31(session: Any) -> ExtractorBundle:
     }
 
 
+def _extract_nsdl_yearwise_fpi(session: Any) -> ExtractorBundle:
+    """Fetch 35-year official NSDL Financial-Year FPI Net Investment history (Equity & Debt, Rs Cr)."""
+    resp = fetch_with_retry(NSDL_FPI_YEARWISE_URL, session=session, timeout=25)
+    tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
+    if len(tables) < 2:
+        raise ValueError("NSDL Yearwise FPI page did not return expected history table")
+
+    df = tables[1]
+    records: list[ObservationRecord] = []
+    for _, row in df.iterrows():
+        fy_str = str(row.iloc[0] or "").strip()
+        m = re.match(r"^(19\d{2}|20\d{2})-(\d{2})", fy_str)
+        if not m:
+            continue
+        end_yr = int(m.group(1)) + 1
+        obs_date = min(dt.date(end_yr, 3, 31), dt.date.today())
+        eq_val = _parse_float(row.iloc[1])
+        debt_val = _parse_float(row.iloc[2])
+        if eq_val is not None:
+            records.append({"series_id": "NSE_FII_NET_CR", "obs_date": obs_date, "value": eq_val, "base_year": "NA"})
+            records.append({"series_id": "NSDL_FPI_EQUITY_FY_CR", "obs_date": obs_date, "value": eq_val, "base_year": "NA"})
+        if debt_val is not None:
+            records.append({"series_id": "NSDL_FPI_DEBT_FY_CR", "obs_date": obs_date, "value": debt_val, "base_year": "NA"})
+
+    if not records:
+        raise ValueError("NSDL Yearwise FPI table parsed zero financial-year rows")
+    logger.info("NSDL Yearwise FPI -> %d rows", len(records))
+    return {
+        "filename": f"nsdl_fpi_yearwise_{dt.date.today().isoformat()}.html",
+        "raw_bytes": resp.content,
+        "native_freq": "A",
+        "records": records,
+        "source_url": NSDL_FPI_YEARWISE_URL,
+    }
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Run AMFI Daily NAV, NSDL Daily FPI, and RBI Table 31 New Capital Issues extractors."""
+    """Run AMFI Daily NAV, NSDL Daily & Historical FPI, and RBI Table 31 New Capital Issues."""
     session = build_session()
     session.verify = False
     bundles: list[ExtractorBundle] = []
     errors: list[str] = []
 
     try:
-        for name, fn in (
+        tasks = [
             ("AMFI Daily NAV", lambda: _extract_amfi_nav(session)),
             ("NSDL Daily FPI", lambda: _extract_nsdl_fpi(session)),
+            ("NSDL Yearwise FPI History", lambda: _extract_nsdl_yearwise_fpi(session)),
             ("RBI T31 New Capital Issues", lambda: _extract_rbi_capital_issues_t31(session)),
-        ):
+        ]
+        for name, fn in tasks:
             try:
                 bundles.append(fn())
             except Exception as exc:

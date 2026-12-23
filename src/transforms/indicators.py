@@ -67,7 +67,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D3_02_DAILY_FOOD_RETAIL": IndicatorSpec("level", "DCA_RETAIL_TOMATO_INR_KG"),
     "D3_03_MANDI_ARRIVALS_PRICES": IndicatorSpec("level", "AGMARKNET_MODAL_PRICE"),
     "D3_04_WPI_MFG_VS_CORE_CPI": IndicatorSpec(
-        "spread_level", "EAI_WPI_MFG_YOY", "MOSPI_CPI_YOY_COMBINED_GENERAL", "2022-23", "2024", scale=100.0
+        "yoy_a_minus_level_b", "EAI_WPI_MANUFACTURED", "MOSPI_CPI_YOY_COMBINED_GENERAL", "2022-23", "2024", scale=100.0
     ),
     "D3_05_SPF_1Y_CPI_FORECAST": IndicatorSpec("level", "RBI_SPF_1Y_CPI"),
     "D3_06_ADMIN_ENERGY_PASSTHROUGH": IndicatorSpec("level", "IOCL_RETAIL_DIESEL_DELHI"),
@@ -270,6 +270,18 @@ def _compute_raw_series(store: MacroStore, spec: IndicatorSpec, native_freq: str
     elif spec.kind == "product":
         merged["value_latest"] = merged["value_latest_a"] * merged["value_latest_b"] * spec.scale
         merged["value_first_print"] = merged["value_first_print_a"] * merged["value_first_print_b"] * spec.scale
+    elif spec.kind == "yoy_a_minus_level_b":
+        a_yoy = df_a.copy().sort_values("obs_date")
+        a_yoy["yoy_l"] = a_yoy["value_latest"].pct_change(yoy_lag) * 100.0
+        a_yoy["yoy_f"] = a_yoy["value_first_print"].pct_change(yoy_lag) * 100.0
+        a_yoy = a_yoy.dropna(subset=["yoy_l"]).assign(_dt=pd.to_datetime(a_yoy["obs_date"])).sort_values("_dt")
+        m_yl = pd.merge_asof(
+            a_yoy, b_dt[["_dt", "value_latest", "value_first_print"]],
+            on="_dt", direction="backward", suffixes=("_a", "_b"),
+        ).dropna(subset=["yoy_l", "value_latest_b"])
+        m_yl["value_latest"] = (m_yl["yoy_l"] - m_yl["value_latest_b"]) * spec.scale
+        m_yl["value_first_print"] = (m_yl["yoy_f"] - m_yl["value_first_print_b"]) * spec.scale
+        return m_yl[["obs_date", "value_latest", "value_first_print"]].reset_index(drop=True)
     elif spec.kind == "ratio":
         merged = merged[merged["value_latest_b"] != 0]
         merged["value_latest"] = (merged["value_latest_a"] / merged["value_latest_b"]) * spec.scale

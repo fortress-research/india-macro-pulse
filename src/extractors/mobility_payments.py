@@ -103,6 +103,7 @@ def parse_rbi_psi_excel(raw_bytes: bytes) -> list[ObservationRecord]:
             if label.startswith(prefix) and vol_id not in seen:
                 nums = [_parse_float(c) for c in row[label_idx + 1 :] if _parse_float(c) is not None]
                 # nums layout: [FY_vol, PrevYr_vol, PrevMo_vol, CurrMo_vol, FY_val, PrevYr_val, PrevMo_val, CurrMo_val]
+                prev_yr_date = _month_end(obs_date.year - 1, obs_date.month)
                 vol = nums[3] if len(nums) >= 4 else (nums[0] if nums else None)
                 val = nums[7] if len(nums) >= 8 else (nums[-1] if len(nums) >= 5 else None)
                 if vol is not None:
@@ -110,6 +111,9 @@ def parse_rbi_psi_excel(raw_bytes: bytes) -> list[ObservationRecord]:
                     seen.add(vol_id)
                 if val is not None:
                     records.append({"series_id": val_id, "obs_date": obs_date, "value": val, "base_year": "NA"})
+                if len(nums) >= 8:
+                    records.append({"series_id": vol_id, "obs_date": prev_yr_date, "value": nums[1], "base_year": "NA"})
+                    records.append({"series_id": val_id, "obs_date": prev_yr_date, "value": nums[5], "base_year": "NA"})
                 break
 
     if not records:
@@ -124,7 +128,7 @@ def _extract_rbi_psi(session: Any, *, mode: str = "daily") -> list[ExtractorBund
     if not unique_links:
         raise ValueError("RBI Payment System Indicators page returned zero XLSX links")
 
-    limit = 6 if mode == "backfill" else 1
+    limit = len(unique_links) if mode == "backfill" else 1
     bundles: list[ExtractorBundle] = []
     for url in unique_links[:limit]:
         file_resp = fetch_with_retry(url, session=session, timeout=35)

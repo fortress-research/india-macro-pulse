@@ -173,9 +173,11 @@ def extract(
     Fetch official NSE corporate financial results XBRL XMLs across the configured universe
     (defaulting to Nifty 50; pass `symbols` to scale to Nifty 500) and aggregate core
     (ex-BFSI & OMCs) quarterly Revenue, PAT, and Interest Coverage metrics.
+    In backfill mode, fetches up to 12 consecutive quarterly filings per constituent.
     """
     universe = list(symbols) if symbols is not None else list(NIFTY_50_SYMBOLS)
-    target_symbols = universe if mode == "backfill" else universe[:max_symbols_daily]
+    target_symbols = universe[:12] if mode == "backfill" else universe[:max_symbols_daily]
+    quarters_per_symbol = 12 if mode == "backfill" else 1
 
     session = build_session({"Referer": "https://www.nseindia.com/"})
     raw_summary: list[dict[str, Any]] = []
@@ -193,48 +195,54 @@ def extract(
             if not isinstance(filings, list) or not filings:
                 continue
 
-            # Prefer Consolidated filing with a valid XBRL XML link
-            chosen = next(
-                (f for f in filings if str(f.get("consolidated", "")).lower() == "consolidated" and f.get("xbrl")),
-                next((f for f in filings if f.get("xbrl")), None),
-            )
-            if not chosen:
-                continue
+            # Prefer Consolidated filings with valid XBRL XML links, deduplicated by toDate
+            cons = [f for f in filings if str(f.get("consolidated", "")).lower() == "consolidated" and f.get("xbrl")]
+            pool = cons if cons else [f for f in filings if f.get("xbrl")]
+            seen_dates: set[dt.date] = set()
+            selected: list[tuple[dt.date, str]] = []
+            for f in pool:
+                d = _parse_nse_date(str(f.get("toDate") or ""))
+                u = str(f.get("xbrl") or "").strip()
+                if d and u and d not in seen_dates:
+                    seen_dates.add(d)
+                    selected.append((d, u))
+                if len(selected) >= quarters_per_symbol:
+                    break
 
-            obs_date = _parse_nse_date(str(chosen.get("toDate") or ""))
-            xbrl_url = str(chosen.get("xbrl") or "").strip()
-            if not obs_date or not xbrl_url:
-                continue
+            for obs_date, xbrl_url in selected:
+                try:
+                    xbrl_resp = fetch_with_retry(xbrl_url, session=session, timeout=25)
+                    metrics = parse_indas_xbrl_xml(xbrl_resp.content)
+                except Exception as exc:
+                    logger.warning("XBRL parse skipped for %s %s: %s", sym, obs_date, exc)
+                    continue
+                if not metrics:
+                    continue
 
-            xbrl_resp = fetch_with_retry(xbrl_url, session=session, timeout=30)
-            metrics = parse_indas_xbrl_xml(xbrl_resp.content)
-            if not metrics:
-                continue
+                is_core = sym not in BFSI_SYMBOLS and sym not in OMC_ENERGY_SYMBOLS
+                raw_summary.append(
+                    {
+                        "symbol": sym,
+                        "toDate": obs_date.isoformat(),
+                        "xbrl_url": xbrl_url,
+                        "is_core": is_core,
+                        "metrics": metrics,
+                    }
+                )
 
-            is_core = sym not in BFSI_SYMBOLS and sym not in OMC_ENERGY_SYMBOLS
-            raw_summary.append(
-                {
-                    "symbol": sym,
-                    "toDate": obs_date.isoformat(),
-                    "xbrl_url": xbrl_url,
-                    "is_core": is_core,
-                    "metrics": metrics,
-                }
-            )
+                bucket = agg_by_quarter.setdefault(
+                    obs_date,
+                    {"total_pat": 0.0, "core_rev": 0.0, "core_pat": 0.0, "core_ebitda": 0.0, "core_int": 0.0, "count": 0.0},
+                )
+                bucket["total_pat"] += metrics.get("pat", 0.0)
+                bucket["count"] += 1.0
+                if is_core:
+                    bucket["core_rev"] += metrics.get("revenue", 0.0)
+                    bucket["core_pat"] += metrics.get("pat", 0.0)
+                    bucket["core_ebitda"] += metrics.get("ebitda_proxy", 0.0)
+                    bucket["core_int"] += abs(metrics.get("interest", 0.0))
 
-            bucket = agg_by_quarter.setdefault(
-                obs_date,
-                {"total_pat": 0.0, "core_rev": 0.0, "core_pat": 0.0, "core_ebitda": 0.0, "core_int": 0.0, "count": 0.0},
-            )
-            bucket["total_pat"] += metrics.get("pat", 0.0)
-            bucket["count"] += 1.0
-            if is_core:
-                bucket["core_rev"] += metrics.get("revenue", 0.0)
-                bucket["core_pat"] += metrics.get("pat", 0.0)
-                bucket["core_ebitda"] += metrics.get("ebitda_proxy", 0.0)
-                bucket["core_int"] += abs(metrics.get("interest", 0.0))
-
-            time.sleep(0.35)
+                time.sleep(0.15)
     finally:
         session.close()
 

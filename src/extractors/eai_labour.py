@@ -244,7 +244,7 @@ def _extract_wpi(*, mode: str = "daily") -> ExtractorBundle:
 
         # 2. Major groups (Primary, Fuel & Power, Manufactured Products) & key industrial input groups
         cur_year = dt.date.today().year
-        years = [cur_year - 2, cur_year - 1, cur_year] if mode == "backfill" else [cur_year]
+        years = list(range(2016, cur_year + 1)) if mode == "backfill" else [cur_year]
         for yr in years:
             for page in range(1, 60):
                 resp = fetch_with_retry(

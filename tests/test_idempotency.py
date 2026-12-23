@@ -222,3 +222,46 @@ def test_internal_nse_adapter_skips_cleanly_without_credentials(
 
     assert result == []
     assert any("skipping internal adapter" in rec.message.lower() for rec in caplog.records)
+
+
+def test_landing_27_history_depth() -> None:
+    """Verify backfilled multi-year Landing-27 indicators have >= 12 observations in Gold."""
+    if not LIVE_DB_PATH.exists():
+        pytest.skip("Live data/macro.duckdb not yet populated")
+
+    # Series currently sourced from single-month RBI Bulletin / live daily block-deal snapshot
+    # (will accumulate history on daily/monthly runs or multi-bulletin archive expansion)
+    single_release_allowlist = {
+        "D2_02_RURAL_WAGES_MGNREGA",
+        "D4_02_DURABLE_LIQUIDITY_NDTL",
+        "D5_01_SCB_CREDIT_DEPOSIT_CD",
+        "D5_02_SECTORAL_CREDIT_REAL_MFG",
+        "D5_05_CORP_BOND_SPREADS",
+        "D6_01_CENTRAL_CAPEX_IEBR",
+        "D6_03_FISCAL_DEFICIT_CAPEX_REVEX",
+        "D7_03_EXTERNAL_SOLVENCY_COMPOSITE",
+        "D8_08_NET_SECONDARY_BID",
+    }
+
+    store = MacroStore(LIVE_DB_PATH)
+    try:
+        rows = store.con.execute(
+            """
+            SELECT d.indicator_id, COUNT(g.obs_date) AS gold_rows
+            FROM dim_series d
+            JOIN fact_indicators_gold g ON d.indicator_id = g.indicator_id
+            WHERE d.is_landing_3 = TRUE
+            GROUP BY 1
+            """
+        ).fetchall()
+        assert len(rows) >= 20, f"Expected >=20 Landing-27 indicators in Gold, found {len(rows)}"
+
+        shallow = [
+            (ind_id, cnt)
+            for ind_id, cnt in rows
+            if cnt < 12 and ind_id not in single_release_allowlist
+        ]
+        assert not shallow, f"Landing-27 indicators below 12-row history threshold: {shallow}"
+    finally:
+        store.close()
+
