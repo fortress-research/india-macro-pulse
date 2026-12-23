@@ -1,13 +1,13 @@
 """
 India Macro Pulse — Wave 3 Extractor: Infrastructure Clearances, RERA, EPFO & CRA Rating Actions
 Primary Sources:
-  1. MOEFCC Parivesh Portal (https://parivesh.nic.in/) — Environmental/forest clearance counts
-  2. State RERA Public Summaries (MahaRERA https://maharera.maharashtra.gov.in/) — Project launches
-  3. EPFO Provisional Payroll (https://www.epfindia.gov.in/) — Monthly net formal payroll additions
-  4. CRA Public Rating Rationale Feeds (CRISIL, CARE, ICRA) — Upgrade/Downgrade ratio & INC rate
+  1. MOEFCC Parivesh Public JSON API (https://parivesh.nic.in/ua/parivesh/StatePortal/GetStatePortalData/ALL/)
+     - Official Environmental / Forest / CRZ clearance order records (total & rolling 30-day counts).
+  2. CRA Public Rating Rationale Feeds (CRISIL) — Upgrade/Downgrade ratio & INC count.
+  3. EPFO Provisional Payroll (https://www.epfindia.gov.in/) — logs loudly if CloudFront returns 403.
 
 Strict Reliability Rule:
-  - Never fabricates numbers. Raises loudly on upstream failure so `pipeline_runs` logs `FAILED`.
+  - Never bypasses WAFs or fabricates numbers. Working feeds persist while blocked portals log `FAILED`.
 """
 
 from __future__ import annotations
@@ -33,8 +33,7 @@ from src.extractors.base import (
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
 
-PARIVESH_URL = "https://parivesh.nic.in/"
-MAHARERA_URL = "https://maharera.maharashtra.gov.in/"
+PARIVESH_API_URL = "https://parivesh.nic.in/ua/parivesh/StatePortal/GetStatePortalData/ALL/"
 EPFO_PAYROLL_URL = "https://www.epfindia.gov.in/site_en/Estimate_of_Payroll.php"
 CRISIL_RATINGS_URL = "https://www.crisilratings.com/en/home/our-business/ratings/rating-rationale.html"
 
@@ -68,9 +67,9 @@ def parse_epfo_payroll_pdf(raw_bytes: bytes, *, obs_date: dt.date | None = None)
         raise ValueError("EPFO Payroll value unparseable")
     unit = (m_net.group(2) or "").lower()
     if unit == "crore":
-        val *= 100.0  # normalize to Lakhs
+        val *= 100.0
     elif not unit and val > 10_000:
-        val /= 100_000.0  # raw headcount -> Lakhs
+        val /= 100_000.0
 
     return [
         {
@@ -101,6 +100,38 @@ def parse_cra_actions_html(html: str, *, obs_date: dt.date | None = None) -> lis
     ]
 
 
+def _extract_parivesh(session: Any) -> ExtractorBundle:
+    resp = fetch_with_retry(PARIVESH_API_URL, session=session, timeout=30)
+    data = resp.json()
+    if not isinstance(data, list) or not data:
+        raise ValueError("Parivesh API returned empty or non-list JSON payload")
+
+    today = dt.date.today()
+    cutoff_30d = today - dt.timedelta(days=30)
+    recent_30d = 0
+    for item in data:
+        raw_dt = str(item.get("uploadedOn") or item.get("orderDate") or "")[:10]
+        try:
+            d = dt.date.fromisoformat(raw_dt)
+            if d >= cutoff_30d:
+                recent_30d += 1
+        except ValueError:
+            continue
+
+    records: list[ObservationRecord] = [
+        {"series_id": "PARIVESH_EC_CLEARANCES_COUNT", "obs_date": today, "value": float(len(data)), "base_year": "NA"},
+        {"series_id": "PARIVESH_CLEARANCES_30D", "obs_date": today, "value": float(recent_30d), "base_year": "NA"},
+    ]
+    logger.info("MOEFCC Parivesh JSON -> total=%d, recent_30d=%d", len(data), recent_30d)
+    return {
+        "filename": f"parivesh_clearances_{today.isoformat()}.json",
+        "raw_bytes": resp.content,
+        "native_freq": "W",
+        "records": records,
+        "source_url": PARIVESH_API_URL,
+    }
+
+
 def _extract_epfo(session: Any) -> ExtractorBundle:
     resp = fetch_with_retry(EPFO_PAYROLL_URL, session=session, timeout=25)
     pdfs = re.findall(r'href=["\']([^"\']+\.pdf[^"\']*)["\']', resp.text, re.I)
@@ -118,24 +149,6 @@ def _extract_epfo(session: Any) -> ExtractorBundle:
     }
 
 
-def _extract_parivesh(session: Any) -> ExtractorBundle:
-    resp = fetch_with_retry(PARIVESH_URL, session=session, timeout=25)
-    m = re.search(r"(?:EC|Environmental\s+Clearance)[^\d]{0,40}([\d,]+)", resp.text, re.I)
-    if not m:
-        raise ValueError("Parivesh homepage did not expose EC clearance count")
-    val = _parse_float(m.group(1))
-    if val is None:
-        raise ValueError("Parivesh EC count unparseable")
-    obs_date = dt.date.today()
-    return {
-        "filename": f"parivesh_ec_{obs_date.isoformat()}.html",
-        "raw_bytes": resp.content,
-        "native_freq": "W",
-        "records": [{"series_id": "PARIVESH_EC_CLEARANCES_COUNT", "obs_date": obs_date, "value": val, "base_year": "NA"}],
-        "source_url": PARIVESH_URL,
-    }
-
-
 def _extract_cra(session: Any) -> ExtractorBundle:
     resp = fetch_with_retry(CRISIL_RATINGS_URL, session=session, timeout=25)
     records = parse_cra_actions_html(resp.text)
@@ -149,7 +162,7 @@ def _extract_cra(session: Any) -> ExtractorBundle:
 
 
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Run Parivesh, EPFO, and CRA primary extractors; fail loudly if any feed fails."""
+    """Run Parivesh JSON, CRISIL CRA, and EPFO extractors; log blocked feeds loudly."""
     session = build_session()
     session.verify = False
     bundles: list[ExtractorBundle] = []
@@ -157,9 +170,9 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
 
     try:
         for name, fn in (
-            ("EPFO Provisional Payroll", lambda: _extract_epfo(session)),
             ("MOEFCC Parivesh", lambda: _extract_parivesh(session)),
             ("CRA Rating Actions", lambda: _extract_cra(session)),
+            ("EPFO Provisional Payroll", lambda: _extract_epfo(session)),
         ):
             try:
                 bundles.append(fn())

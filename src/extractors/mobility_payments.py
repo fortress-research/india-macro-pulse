@@ -1,16 +1,16 @@
 """
-India Macro Pulse — Wave 3 Extractor: Mobility & Payments (Playwright Vahan + NPCI + IPA + DGCA)
+India Macro Pulse — Wave 3 Extractor: Mobility & Payments (RBI PSI Excel + MoRTH Vahan + IPA)
 Primary Sources:
-  1. MoRTH Vahan Dashboard (https://vahan.parivahan.gov.in/vahan4dashboard/)
-     - Playwright headless Chromium scraper for constant-state panel retail registrations
-       (2W, PV, Tractor, CV)
-  2. NPCI Product Statistics (https://www.npci.org.in/)
-     - UPI P2M value/volume, NETC FASTag volume/value, NACH monthly return rates
-  3. IPA Major Ports Cargo (https://ipa.nic.in/) & DGCA Domestic Air Traffic (https://www.dgca.gov.in/)
+  1. RBI Payment System Indicators (https://www.rbi.org.in/Scripts/PSIUserView.aspx)
+     - Official Reserve Bank of India regulator Excel workbooks (primary regulator source for
+       UPI, NETC FASTag, and NACH Credit/Debit volume & value — replaces WAF-blocked NPCI pages).
+  2. MoRTH Vahan Dashboard (https://vahan.parivahan.gov.in/vahan4dashboard/)
+     - Playwright headless Chromium scraper for constant-state panel retail registrations.
+  3. IPA Major Ports Cargo (http://ipa.nic.in/)
 
 Strict Reliability Rule:
-  - Never fabricates numbers. Any blocked/down portal or missing Playwright browser binary
-    raises loudly so `pipeline_runs` logs `FAILED`.
+  - Never bypasses WAFs or fabricates numbers. Any portal returning 403/503 raises via
+    `PartialExtractionError` so RBI Payment System Indicators persist while failures stay loud.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import logging
 import re
 from typing import Any
 
+import openpyxl
 import pandas as pd
 import urllib3
 
@@ -36,14 +37,10 @@ from src.extractors.base import (
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
 
+RBI_PSI_URL = "https://www.rbi.org.in/Scripts/PSIUserView.aspx"
 VAHAN_DASHBOARD_URL = "https://vahan.parivahan.gov.in/vahan4dashboard/vahan/view/reportview.xhtml"
-NPCI_UPI_URL = "https://www.npci.org.in/what-we-do/upi/product-statistics"
-NPCI_FASTAG_URL = "https://www.npci.org.in/what-we-do/netc-fastag/product-statistics"
-NPCI_NACH_URL = "https://www.npci.org.in/what-we-do/nach/product-statistics"
 IPA_PORTS_URL = "http://ipa.nic.in/"
-DGCA_TRAFFIC_URL = "https://www.dgca.gov.in/digigov-portal/?page=jsp/dgca/InventoryList/dataReports/aviationDataStatistics/airTransport/domestic/traffic/index.html"
 
-# Constant-state panel excluding late-joining/intermittent reporting states (AP, MP, LD, TS)
 VAHAN_CONSTANT_STATE_NOTE = "Constant-state panel excluding AP, MP, LD, TS"
 
 
@@ -57,6 +54,93 @@ def _parse_float(val: Any) -> float | None:
         return float(s)
     except ValueError:
         return None
+
+
+def _month_end(year: int, month: int) -> dt.date:
+    if month == 12:
+        return dt.date(year, 12, 31)
+    return dt.date(year, month + 1, 1) - dt.timedelta(days=1)
+
+
+def parse_rbi_psi_excel(raw_bytes: bytes) -> list[ObservationRecord]:
+    """Parse RBI Payment System Indicators Excel for UPI, NETC FASTag, and NACH volume & value."""
+    wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+    try:
+        sheet_name = wb.sheetnames[0]
+        # Sheet name is e.g. "October 2026"
+        try:
+            d = dt.datetime.strptime(sheet_name.strip(), "%B %Y").date()
+            obs_date = _month_end(d.year, d.month)
+        except ValueError:
+            obs_date = dt.date.today().replace(day=1) - dt.timedelta(days=1)
+
+        ws = wb[sheet_name]
+        rows = list(ws.iter_rows(values_only=True))
+    finally:
+        wb.close()
+
+    # Columns in RBI PSI Part I:
+    # col 0=Item, col 1=FY Vol, col 2=PrevYrMonth Vol, col 3=PrevMonth Vol, col 4=CurrMonth Vol (lakh),
+    # col 5=FY Val, col 6=PrevYrMonth Val, col 7=PrevMonth Val, col 8=CurrMonth Val (Rs crore)
+    row_targets = [
+        ("2.6 upi", "NPCI_UPI_VOL", "NPCI_UPI_VAL"),
+        ("3.3 netc", "NPCI_FASTAG_VOL", "NPCI_FASTAG_VAL"),
+        ("3.2 nach dr", "NPCI_NACH_VOL", "NPCI_NACH_VAL"),
+        ("2.4 nach cr", "NPCI_NACH_CR_VOL", "NPCI_NACH_CR_VAL"),
+    ]
+
+    records: list[ObservationRecord] = []
+    seen: set[str] = set()
+    for row in rows:
+        if not row:
+            continue
+        # RBI PSI Excel may have a leading empty column before the item label
+        label_idx = next((i for i, c in enumerate(row[:3]) if c is not None and str(c).strip()), None)
+        if label_idx is None:
+            continue
+        label = re.sub(r"\s+", " ", str(row[label_idx])).strip().lower()
+        for prefix, vol_id, val_id in row_targets:
+            if label.startswith(prefix) and vol_id not in seen:
+                nums = [_parse_float(c) for c in row[label_idx + 1 :] if _parse_float(c) is not None]
+                # nums layout: [FY_vol, PrevYr_vol, PrevMo_vol, CurrMo_vol, FY_val, PrevYr_val, PrevMo_val, CurrMo_val]
+                vol = nums[3] if len(nums) >= 4 else (nums[0] if nums else None)
+                val = nums[7] if len(nums) >= 8 else (nums[-1] if len(nums) >= 5 else None)
+                if vol is not None:
+                    records.append({"series_id": vol_id, "obs_date": obs_date, "value": vol, "base_year": "NA"})
+                    seen.add(vol_id)
+                if val is not None:
+                    records.append({"series_id": val_id, "obs_date": obs_date, "value": val, "base_year": "NA"})
+                break
+
+    if not records:
+        raise ValueError("RBI Payment System Indicators Excel parsed zero UPI/FASTag/NACH rows")
+    return records
+
+
+def _extract_rbi_psi(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    resp = fetch_with_retry(RBI_PSI_URL, session=session, timeout=25)
+    xlsx_links = re.findall(r'https?://rbidocs\.rbi\.org\.in/rdocs/PSI/DOCs/[^\s"\'<>]+\.xlsx', resp.text, re.I)
+    unique_links = list(dict.fromkeys(xlsx_links))
+    if not unique_links:
+        raise ValueError("RBI Payment System Indicators page returned zero XLSX links")
+
+    limit = 6 if mode == "backfill" else 1
+    bundles: list[ExtractorBundle] = []
+    for url in unique_links[:limit]:
+        file_resp = fetch_with_retry(url, session=session, timeout=35)
+        records = parse_rbi_psi_excel(file_resp.content)
+        obs_tag = records[0]["obs_date"].isoformat() if isinstance(records[0]["obs_date"], dt.date) else dt.date.today().isoformat()
+        bundles.append(
+            {
+                "filename": f"rbi_psi_{obs_tag}.xlsx",
+                "raw_bytes": file_resp.content,
+                "native_freq": "M",
+                "records": records,
+                "source_url": url,
+            }
+        )
+        logger.info("RBI PSI Excel (%s) -> %d rows", obs_tag, len(records))
+    return bundles
 
 
 def parse_vahan_table_html(html: str, *, obs_date: dt.date | None = None) -> list[ObservationRecord]:
@@ -115,6 +199,9 @@ def _extract_vahan_playwright() -> ExtractorBundle:
         finally:
             browser.close()
 
+    if "access forbidden" in html.lower():
+        raise PermissionError("MoRTH Vahan returned Access Forbidden to automated headless browser")
+
     obs_date = dt.date.today()
     records = parse_vahan_table_html(html, obs_date=obs_date)
     return {
@@ -127,84 +214,32 @@ def _extract_vahan_playwright() -> ExtractorBundle:
     }
 
 
-def _extract_npci_table(session: Any, url: str, series_prefix: str, filename_prefix: str) -> ExtractorBundle:
-    resp = fetch_with_retry(url, session=session, timeout=25)
-    tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
-    if not tables:
-        raise ValueError(f"NPCI page {url} returned zero HTML tables")
-
-    df = tables[0]
-    records: list[ObservationRecord] = []
-    for _, row in df.iterrows():
-        mon_str = str(row.iloc[0] or "").strip()
-        m = re.match(r"^([A-Za-z]{3,9})[-/\s]+(\d{2,4})$", mon_str)
-        if not m:
-            continue
-        yr = int(m.group(2))
-        if yr < 100:
-            yr += 2000
-        try:
-            d = dt.datetime.strptime(f"{m.group(1)[:3]} {yr}", "%b %Y").date()
-        except ValueError:
-            continue
-        obs_date = (
-            dt.date(d.year, 12, 31)
-            if d.month == 12
-            else dt.date(d.year, d.month + 1, 1) - dt.timedelta(days=1)
-        )
-        vol = _parse_float(row.iloc[-2]) if len(row) >= 3 else None
-        val = _parse_float(row.iloc[-1])
-        if vol is not None:
-            records.append(
-                {"series_id": f"{series_prefix}_VOL", "obs_date": obs_date, "value": vol, "base_year": "NA"}
-            )
-        if val is not None:
-            records.append(
-                {"series_id": f"{series_prefix}_VAL", "obs_date": obs_date, "value": val, "base_year": "NA"}
-            )
-
-    if not records:
-        raise ValueError(f"NPCI page {url} parsed zero monthly rows")
-    return {
-        "filename": f"{filename_prefix}_{dt.date.today().isoformat()}.html",
-        "raw_bytes": resp.content,
-        "native_freq": "M",
-        "records": records,
-        "source_url": url,
-    }
-
-
-def _extract_ipa_dgca(session: Any) -> list[ExtractorBundle]:
-    bundles: list[ExtractorBundle] = []
-    # IPA Major Ports Cargo
-    resp = fetch_with_retry(IPA_PORTS_URL, session=session, timeout=25)
+def _extract_ipa_ports(session: Any) -> ExtractorBundle:
+    resp = fetch_with_retry(IPA_PORTS_URL, session=session, timeout=20)
     m_cargo = re.search(r"Total\s+Traffic[^\d]{0,30}([\d,]+(?:\.\d+)?)", resp.text, re.I)
     if not m_cargo:
         raise ValueError("IPA Major Ports page did not expose Total Traffic metric")
     val = _parse_float(m_cargo.group(1))
     if val is None:
         raise ValueError("IPA Major Ports traffic value unparseable")
-    bundles.append(
-        {
-            "filename": f"ipa_ports_{dt.date.today().isoformat()}.json",
-            "raw_bytes": json.dumps({"source": IPA_PORTS_URL, "total_traffic": val}).encode("utf-8"),
-            "native_freq": "M",
-            "records": [
-                {
-                    "series_id": "IPA_MAJOR_PORTS_CARGO_MT",
-                    "obs_date": dt.date.today().replace(day=1) - dt.timedelta(days=1),
-                    "value": val,
-                    "base_year": "NA",
-                }
-            ],
-            "source_url": IPA_PORTS_URL,
-        }
-    )
-    return bundles
+    return {
+        "filename": f"ipa_ports_{dt.date.today().isoformat()}.json",
+        "raw_bytes": json.dumps({"source": IPA_PORTS_URL, "total_traffic": val}).encode("utf-8"),
+        "native_freq": "M",
+        "records": [
+            {
+                "series_id": "IPA_MAJOR_PORTS_CARGO_MT",
+                "obs_date": dt.date.today().replace(day=1) - dt.timedelta(days=1),
+                "value": val,
+                "base_year": "NA",
+            }
+        ],
+        "source_url": IPA_PORTS_URL,
+    }
 
 
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Run all Mobility & Payments primary extractors; fail loudly if any upstream source fails."""
+    """Run RBI Payment System Indicators (UPI/FASTag/NACH), MoRTH Vahan, and IPA Ports."""
     session = build_session()
     session.verify = False
     bundles: list[ExtractorBundle] = []
@@ -212,11 +247,9 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
 
     try:
         tasks = [
+            ("RBI Payment System Indicators (UPI/FASTag/NACH)", lambda: _extract_rbi_psi(session, mode=mode)),
             ("MoRTH Vahan (Playwright)", _extract_vahan_playwright),
-            ("NPCI UPI", lambda: _extract_npci_table(session, NPCI_UPI_URL, "NPCI_UPI", "npci_upi")),
-            ("NPCI FASTag", lambda: _extract_npci_table(session, NPCI_FASTAG_URL, "NPCI_FASTAG", "npci_fastag")),
-            ("NPCI NACH", lambda: _extract_npci_table(session, NPCI_NACH_URL, "NPCI_NACH", "npci_nach")),
-            ("IPA Ports", lambda: _extract_ipa_dgca(session)),
+            ("IPA Ports", lambda: _extract_ipa_ports(session)),
         ]
         for name, fn in tasks:
             try:

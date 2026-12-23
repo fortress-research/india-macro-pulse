@@ -1,18 +1,15 @@
 """
 India Macro Pulse — Wave 3 Extractor: Trade, FDI & Dumping (MoCI TradeStat + DPIIT + DGTR)
 Primary Sources:
-  1. MoCI / DGCIS TradeStat (https://tradestat.commerce.gov.in/)
-     - Monthly Non-Oil Non-Gold (NONG) Exports & Imports
-     - HS 84 & HS 85 Capital Goods Imports (private capex proxy)
-     - 8-Digit China Import Unit Values & Volumes
-  2. DPIIT Quarterly FDI Fact Sheet (https://dpiit.gov.in/)
-     - Gross vs Net FDI inflows
+  1. MoCI / DGCIS TradeStat (https://tradestat.commerce.gov.in/eidb/commodity_wise_import)
+     - Submits official CSRF-tokenized form POST for 2-digit HS commodity imports (US$ Million),
+       extracting HS 84 (Machinery), HS 85 (Electrical Capital Goods), and Total Imports.
+  2. DPIIT Quarterly FDI Fact Sheet (https://dpiit.gov.in/publications/fdi-statistics)
   3. DGTR Anti-Dumping & Safeguard Duty Notifications (https://www.dgtr.gov.in/)
-     - Active anti-dumping investigation / notification count
 
 Strict Reliability Rule:
-  - Never fabricates numbers. Any upstream portal error or schema break raises loudly so
-    `pipeline_runs` logs `FAILED`.
+  - Never bypasses WAFs or fabricates numbers. TradeStat ingests live while any WAF/503 portal
+    raises via `PartialExtractionError` so failures remain loud in `pipeline_runs`.
 """
 
 from __future__ import annotations
@@ -57,38 +54,78 @@ def _parse_float(val: Any) -> float | None:
 
 
 def parse_tradestat_hs_html(html: str, *, obs_date: dt.date | None = None) -> list[ObservationRecord]:
-    """Parse MoCI TradeStat HS-chapter table for HS 84 (Machinery) & HS 85 (Electrical) imports."""
+    """Parse MoCI TradeStat 2-digit HS import table for HS 84, HS 85, and Total Imports (US$ Mn)."""
     obs_date = obs_date or (dt.date.today().replace(day=1) - dt.timedelta(days=1))
     tables = pd.read_html(io.StringIO(html), flavor="lxml")
     records: list[ObservationRecord] = []
+    hs84_val: float | None = None
+    hs85_val: float | None = None
 
     for tbl in tables:
-        if tbl.shape[1] < 3:
+        cols = [str(c).strip() for c in tbl.columns]
+        if "HSCode" not in cols and tbl.shape[1] < 6:
             continue
+        # TradeStat table columns: S.No., HSCode, Commodity, PrevFY, %Share, CurrFY, %Share, %Growth
+        val_col_idx = 5 if tbl.shape[1] >= 6 else -1
         for _, row in tbl.iterrows():
-            hs = str(row.iloc[0] or "").strip()
-            if hs in {"84", "85"}:
-                val = _parse_float(row.iloc[-1])
-                if val is not None:
+            hs = str(row.iloc[1] if tbl.shape[1] >= 6 else row.iloc[0] or "").strip().zfill(2)
+            if hs == "84":
+                hs84_val = _parse_float(row.iloc[val_col_idx])
+                if hs84_val is not None:
                     records.append(
-                        {
-                            "series_id": f"MOCI_IMPORTS_HS{hs}_USD_MN",
-                            "obs_date": obs_date,
-                            "value": val,
-                            "base_year": "NA",
-                        }
+                        {"series_id": "MOCI_IMPORTS_HS84_USD_MN", "obs_date": obs_date, "value": hs84_val, "base_year": "NA"}
                     )
+            elif hs == "85":
+                hs85_val = _parse_float(row.iloc[val_col_idx])
+                if hs85_val is not None:
+                    records.append(
+                        {"series_id": "MOCI_IMPORTS_HS85_USD_MN", "obs_date": obs_date, "value": hs85_val, "base_year": "NA"}
+                    )
+        if records:
+            break
+
+    if hs84_val is not None and hs85_val is not None:
+        records.append(
+            {
+                "series_id": "MOCI_CAP_GOODS_IMPORTS_USD_MN",
+                "obs_date": obs_date,
+                "value": round(hs84_val + hs85_val, 2),
+                "base_year": "NA",
+            }
+        )
+
     if not records:
         raise ValueError("MoCI TradeStat HTML contained zero HS 84/85 import rows")
     return records
 
 
 def _extract_tradestat(session: Any) -> ExtractorBundle:
-    resp = fetch_with_retry(TRADESTAT_URL, session=session, timeout=30)
-    records = parse_tradestat_hs_html(resp.text)
+    get_resp = fetch_with_retry(TRADESTAT_URL, session=session, timeout=25)
+    m_tok = re.search(r'name="_token"\s+value="([^"]+)"', get_resp.text)
+    if not m_tok:
+        raise ValueError("MoCI TradeStat form missing CSRF _token")
+
+    # Select latest available financial year option from Eidb_YearCwi dropdown
+    years = re.findall(r'<option[^>]*value="(20\d{2})"[^>]*>\s*20\d{2}-20\d{2}', get_resp.text)
+    latest_yr = years[0] if years else str(dt.date.today().year - 1)
+
+    form_data = {
+        "_token": m_tok.group(1),
+        "Eidb_YearCwi": latest_yr,
+        "commodityType": "all",
+        "Eidb_ComLevelCwi": "2",
+        "Eidb_hscodeCwi": "",
+        "Eidb_ReportCwi": "2",  # US $ Million
+    }
+    post_resp = session.post(TRADESTAT_URL, data=form_data, timeout=40)
+    post_resp.raise_for_status()
+
+    obs_date = dt.date(int(latest_yr) + 1, 3, 31) if dt.date.today() >= dt.date(int(latest_yr) + 1, 3, 31) else dt.date.today().replace(day=1) - dt.timedelta(days=1)
+    records = parse_tradestat_hs_html(post_resp.text, obs_date=obs_date)
+    logger.info("MoCI TradeStat HS 84/85 (FY %s) -> %d rows", latest_yr, len(records))
     return {
-        "filename": f"moci_tradestat_hs84_85_{dt.date.today().isoformat()}.html",
-        "raw_bytes": resp.content,
+        "filename": f"moci_tradestat_hs84_85_{latest_yr}.html",
+        "raw_bytes": post_resp.content,
         "native_freq": "M",
         "records": records,
         "source_url": TRADESTAT_URL,
@@ -99,7 +136,7 @@ def _extract_dpiit_fdi(session: Any) -> ExtractorBundle:
     resp = fetch_with_retry(DPIIT_FDI_URL, session=session, timeout=25)
     pdfs = re.findall(r'href=["\']([^"\']+\.pdf[^"\']*)["\']', resp.text, re.I)
     if not pdfs:
-        raise ValueError("DPIIT FDI Statistics page returned zero PDF links")
+        raise ValueError("DPIIT FDI Statistics page returned zero PDF links (or WAF blocked)")
     pdf_url = urljoin(DPIIT_FDI_URL, pdfs[0])
     pdf_resp = fetch_with_retry(pdf_url, session=session, timeout=35)
 
@@ -156,7 +193,7 @@ def _extract_dgtr_pipeline(session: Any) -> ExtractorBundle:
 
 
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Run MoCI TradeStat, DPIIT FDI, and DGTR extractors; fail loudly on upstream errors."""
+    """Run MoCI TradeStat, DPIIT FDI, and DGTR extractors; log upstream WAF/503 loudly."""
     session = build_session()
     session.verify = False
     bundles: list[ExtractorBundle] = []
