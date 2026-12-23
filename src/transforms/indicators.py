@@ -53,7 +53,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D1_10_FORMAL_HIRING": IndicatorSpec("level", "EPFO_NET_PAYROLL_LAKHS"),
     # Domain 2: Consumption & Household
     "D2_01_VAHAN_RETAIL_AUTO": IndicatorSpec("level", "VAHAN_2W_REGISTRATIONS"),
-    "D2_02_RURAL_WAGES_MGNREGA": IndicatorSpec("level", "MGNREGA_WORK_DEMAND"),
+    "D2_02_RURAL_WAGES_MGNREGA": IndicatorSpec("level", "LABOUR_CPI_AL_YOY", target_base_a="2019"),
     "D2_03_RESERVOIR_RAIN_SOWING": IndicatorSpec("level", "CWC_RESERVOIR_PCT_10Y_AVG"),
     "D2_04_DIGITAL_DISCRETIONARY": IndicatorSpec("level", "NPCI_UPI_VAL"),
     "D2_05_URBAN_SENTIMENT_UCCS": IndicatorSpec("level", "RBI_UCCS_FEI"),
@@ -63,16 +63,16 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D2_09_PERSONAL_INCOME_TAX": IndicatorSpec("level", "CGA_NET_TAX_REVENUE_CR"),
     "D2_10_GOLD_LOANS_VS_PRICE": IndicatorSpec("yoy", "WB_CMO_GOLD_USD"),
     # Domain 3: Inflation & Prices
-    "D3_01_CPI_HEADLINE_CORE": IndicatorSpec("yoy", "MOSPI_CPI_COMBINED_GENERAL", target_base_a="2012"),
+    "D3_01_CPI_HEADLINE_CORE": IndicatorSpec("level", "MOSPI_CPI_YOY_COMBINED_GENERAL", target_base_a="2024"),
     "D3_02_DAILY_FOOD_RETAIL": IndicatorSpec("level", "DCA_RETAIL_TOMATO_INR_KG"),
     "D3_03_MANDI_ARRIVALS_PRICES": IndicatorSpec("level", "AGMARKNET_MODAL_PRICE"),
     "D3_04_WPI_MFG_VS_CORE_CPI": IndicatorSpec(
-        "spread_yoy", "EAI_WPI_MANUFACTURED", "MOSPI_CPI_COMBINED_GENERAL", "2011-12", "2012", scale=100.0
+        "spread_level", "EAI_WPI_MFG_YOY", "MOSPI_CPI_YOY_COMBINED_GENERAL", "2022-23", "2024", scale=100.0
     ),
     "D3_05_SPF_1Y_CPI_FORECAST": IndicatorSpec("level", "RBI_SPF_1Y_CPI"),
     "D3_06_ADMIN_ENERGY_PASSTHROUGH": IndicatorSpec("level", "IOCL_RETAIL_DIESEL_DELHI"),
     "D3_07_DOMESTIC_IND_INPUTS": IndicatorSpec("yoy", "EAI_WPI_MFG_BASIC_METALS", target_base_a="2011-12"),
-    "D3_08_CPI_IW_AL_VS_URBAN": IndicatorSpec("yoy", "LABOUR_CPI_IW_ALL_INDIA", target_base_a="2015"),
+    "D3_08_CPI_IW_AL_VS_URBAN": IndicatorSpec("level", "LABOUR_CPI_IW_YOY", target_base_a="2016"),
     "D3_09_IMPORTED_INFLATION": IndicatorSpec("yoy", "WB_CMO_IDX_NON_ENERGY", target_base_a="2010"),
     "D3_10_FCI_FOODGRAIN_STOCKS": IndicatorSpec("level", "FCI_CENTRAL_POOL_WHEAT_LMT"),
     # Domain 4: Monetary Policy, Liquidity & Rates

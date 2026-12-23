@@ -45,6 +45,7 @@ NSE_ALL_INDICES_URL = "https://www.nseindia.com/api/allIndices"
 NSE_MARKET_STATUS_URL = "https://www.nseindia.com/api/marketStatus"
 NSE_FO_OI_URL_TMPL = "https://nsearchives.nseindia.com/content/nsccl/fao_participant_oi_{ddmmyyyy}.csv"
 NSE_MTF_URL_TMPL = "https://nsearchives.nseindia.com/content/equities/mrg_trading_{ddmmyy}.zip"
+NSE_IND_CLOSE_URL_TMPL = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{ddmmyyyy}.csv"
 
 POLITE_DELAY_SECONDS = 0.4
 
@@ -499,6 +500,75 @@ def _extract_public_market_cap(session: requests.Session) -> ExtractorBundle:
     }
 
 
+def _parse_ind_close_csv(raw_bytes: bytes, fallback_date: dt.date) -> list[ObservationRecord]:
+    text = raw_bytes.decode("utf-8", errors="replace")
+    reader = csv.DictReader(io.StringIO(text))
+    index_map = {
+        "NIFTY 50": "NSE_NIFTY50",
+        "NIFTY 500": "NSE_NIFTY500",
+        "NIFTY MIDCAP 150": "NSE_MIDCAP150",
+        "NIFTY SMALLCAP 250": "NSE_SMALLCAP250",
+    }
+    records: list[ObservationRecord] = []
+    for row in reader:
+        cleaned = {str(k).strip(): str(v).strip() for k, v in row.items() if k is not None}
+        prefix = index_map.get(cleaned.get("Index Name", "").upper())
+        if not prefix:
+            continue
+        obs_date = _parse_nse_date(cleaned.get("Index Date", "")) or fallback_date
+        for col, suffix in (
+            ("Closing Index Value", "CLOSE"),
+            ("P/E", "PE"),
+            ("P/B", "PB"),
+            ("Div Yield", "DIV_YIELD"),
+        ):
+            val = _parse_float(cleaned.get(col))
+            if val is not None:
+                records.append({"series_id": f"{prefix}_{suffix}", "obs_date": obs_date, "value": val, "base_year": "NA"})
+        pe_val = _parse_float(cleaned.get("P/E"))
+        if pe_val and pe_val > 0 and prefix == "NSE_NIFTY50":
+            records.append(
+                {
+                    "series_id": "NSE_NIFTY50_EARNINGS_YIELD",
+                    "obs_date": obs_date,
+                    "value": round(100.0 / pe_val, 4),
+                    "base_year": "NA",
+                }
+            )
+    return records
+
+
+def _extract_public_index_archive(session: requests.Session, *, mode: str) -> list[ExtractorBundle]:
+    """Backfill up to 30 trading days of official NSE index close/PE/PB/DY CSVs."""
+    lookback = 30 if mode == "backfill" else 5
+    bundles: list[ExtractorBundle] = []
+    for day in recent_weekdays(lookback):
+        ddmmyyyy = day.strftime("%d%m%Y")
+        url = NSE_IND_CLOSE_URL_TMPL.format(ddmmyyyy=ddmmyyyy)
+        try:
+            resp = session.get(url, timeout=20)
+            if resp.status_code == 404:
+                continue
+            resp.raise_for_status()
+            records = _parse_ind_close_csv(resp.content, fallback_date=day)
+            if records:
+                bundles.append(
+                    {
+                        "filename": f"ind_close_all_{ddmmyyyy}.csv",
+                        "raw_bytes": resp.content,
+                        "native_freq": "D",
+                        "records": records,
+                        "source_url": url,
+                    }
+                )
+                if mode == "daily":
+                    break
+        except requests.RequestException as exc:
+            logger.warning("NSE ind_close_all fetch failed for %s: %s", day.isoformat(), exc)
+        time.sleep(POLITE_DELAY_SECONDS)
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Run public NSE daily archives plus optional internal NSE connector adapter."""
     bundles: list[ExtractorBundle] = []
@@ -508,6 +578,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         bundles.append(_extract_public_block_deals(session))
         bundles.append(_extract_public_all_indices(session))
         bundles.append(_extract_public_market_cap(session))
+        bundles.extend(_extract_public_index_archive(session, mode=mode))
         bundles.extend(_extract_public_fo_participant_oi(session, mode=mode))
         bundles.extend(_extract_public_mtf(session, mode=mode))
     finally:

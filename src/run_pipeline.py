@@ -215,7 +215,9 @@ def run_pipeline(
             except PartialExtractionError as exc:
                 failures += 1
                 if exc.bundles:
-                    inserted, revisions = ingest_bundles(store, run_id, mod_name, exc.bundles, run_date=today)
+                    inserted, revisions = ingest_bundles(
+                        store, run_id, mod_name, exc.bundles, run_date=today, skip_hash_check=force
+                    )
                     logger.warning(
                         "PARTIAL_FAILURE: %s | ingested rows=%d revisions=%d | error=%s",
                         mod_name,
@@ -228,7 +230,7 @@ def run_pipeline(
                 store.log_run(
                     run_id=run_id,
                     module_name=mod_name,
-                    status="FAILED",
+                    status="PARTIAL_FAILURE" if exc.bundles else "FAILED",
                     error_message=str(exc),
                 )
             except Exception as exc:
