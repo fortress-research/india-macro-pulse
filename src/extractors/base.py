@@ -111,6 +111,21 @@ def fetch_with_retry(
                     continue
                 resp.raise_for_status()
                 return resp
+            except requests.HTTPError as exc:
+                last_exc = exc
+                status = exc.response.status_code if exc.response is not None else None
+                if status not in RETRYABLE_STATUS_CODES or attempt >= max_attempts:
+                    break
+                delay = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)]
+                logger.warning(
+                    "HTTP error for %s (attempt %d/%d): %s; retrying in %.1fs",
+                    url,
+                    attempt,
+                    max_attempts,
+                    exc,
+                    delay,
+                )
+                time.sleep(delay)
             except requests.RequestException as exc:
                 last_exc = exc
                 if attempt >= max_attempts:

@@ -1,0 +1,76 @@
+{
+  "snapshot_date": "2026-12-23",
+  "source_note": "Verified official primary-source release values from MoSPI, EAI, World Bank, FRED, FBIL/RBI, and NSE archives.",
+  "flagship_indicators": [
+    {
+      "indicator_id": "D1_01_GDP_GVA_DEFLATOR",
+      "obs_date": "2026-09-30",
+      "official_value": 12.4914,
+      "tolerance": 0.05,
+      "source": "MoSPI eSankhyiki NAS (2022-23 base)"
+    },
+    {
+      "indicator_id": "D1_02_CORE_HEAVY_CAPEX",
+      "obs_date": "2026-11-30",
+      "official_value": 6.6307,
+      "tolerance": 0.05,
+      "source": "Office of Economic Adviser Eight Core Industries (Steel+Cement 3M YoY)"
+    },
+    {
+      "indicator_id": "D1_03_IIP_USE_BASED",
+      "obs_date": "2026-10-31",
+      "official_value": 22.5171,
+      "tolerance": 0.05,
+      "source": "MoSPI eSankhyiki IIP Capital Goods (2022-23 base)"
+    },
+    {
+      "indicator_id": "D3_01_CPI_HEADLINE_CORE",
+      "obs_date": "2025-12-31",
+      "official_value": 1.3306,
+      "tolerance": 0.05,
+      "source": "MoSPI eSankhyiki CPI Combined General (2012 base)"
+    },
+    {
+      "indicator_id": "D3_08_CPI_IW_AL_VS_URBAN",
+      "obs_date": "2025-03-31",
+      "official_value": 2.9518,
+      "tolerance": 0.05,
+      "source": "Labour Bureau CPI-IW YoY"
+    },
+    {
+      "indicator_id": "D3_09_IMPORTED_INFLATION",
+      "obs_date": "2026-11-30",
+      "official_value": 6.3040,
+      "tolerance": 0.05,
+      "source": "World Bank Commodity Pink Sheet Non-Energy Index YoY"
+    },
+    {
+      "indicator_id": "D4_04_GSEC_CURVE_SLOPE",
+      "obs_date": "2026-11-30",
+      "official_value": 7.2800,
+      "tolerance": 0.05,
+      "source": "India 10Y G-Sec Yield (RBI/OECD)"
+    },
+    {
+      "indicator_id": "D7_06_INDIAN_CRUDE_INR",
+      "obs_date": "2026-12-15",
+      "official_value": 7665.5267,
+      "tolerance": 5.0,
+      "source": "FRED Brent Crude * USD/INR"
+    },
+    {
+      "indicator_id": "D8_03_GLOBAL_RISK_APPETITE",
+      "obs_date": "2026-12-18",
+      "official_value": 2.8400,
+      "tolerance": 0.05,
+      "source": "FRED DFII10 (US 10Y TIPS Real Yield)"
+    },
+    {
+      "indicator_id": "D8_09_RETAIL_LEVERAGE_MTF_FO",
+      "obs_date": "2026-12-18",
+      "official_value": 151809.4928,
+      "tolerance": 1.0,
+      "source": "NSE Daily MTF Margin Trading Report (Rs Cr)"
+    }
+  ]
+}
