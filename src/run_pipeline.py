@@ -103,6 +103,7 @@ def ingest_bundles(
     *,
     bronze_root: Path = Path("data/bronze"),
     run_date: dt.date | None = None,
+    skip_hash_check: bool = False,
 ) -> tuple[int, int]:
     """Archive Bronze payloads and upsert observations idempotently into DuckDB."""
     total_inserted = 0
@@ -119,7 +120,7 @@ def ingest_bundles(
             run_date=run_date,
         )
 
-        if store.has_bronze_hash(module_name, file_hash):
+        if not skip_hash_check and store.has_bronze_hash(module_name, file_hash):
             store.log_run(
                 run_id=run_id,
                 module_name=module_name,
@@ -202,7 +203,9 @@ def run_pipeline(
             try:
                 result = mod.extract(mode=mode)
                 bundles = result if isinstance(result, list) else [result]
-                inserted, revisions = ingest_bundles(store, run_id, mod_name, bundles, run_date=today)
+                inserted, revisions = ingest_bundles(
+                    store, run_id, mod_name, bundles, run_date=today, skip_hash_check=force
+                )
                 logger.info(
                     "SUCCESS: %s | rows_inserted=%d | revisions=%d",
                     mod_name,

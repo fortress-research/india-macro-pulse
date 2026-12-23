@@ -206,7 +206,7 @@ def _extract_t15_sectoral_credit(session: Any, html: str) -> ExtractorBundle:
         ("2. industry", "RBI_CREDIT_MANUFACTURING", "RBI_CREDIT_INDUSTRY_YOY"),
         ("2.1 micro and small", "RBI_CREDIT_MICRO_SMALL_CR", "RBI_CREDIT_MICRO_SMALL_YOY"),
         ("3. services", "RBI_CREDIT_SERVICES_CR", "RBI_CREDIT_SERVICES_YOY"),
-        ("3.8 non-banking financial", "RBI_CREDIT_NBFC_CR", "RBI_CREDIT_NBFC_YOY"),
+        ("non-banking financial", "RBI_CREDIT_NBFC_CR", "RBI_CREDIT_NBFC_YOY"),
         ("4. personal loans", "RBI_CREDIT_PERSONAL_CR", "RBI_CREDIT_PERSONAL_YOY"),
     ]
     records: list[ObservationRecord] = []
@@ -217,7 +217,7 @@ def _extract_t15_sectoral_credit(session: Any, html: str) -> ExtractorBundle:
     for row in rows:
         lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
         for prefix, cr_id, yoy_id in targets:
-            if lbl.startswith(prefix) and cr_id not in seen:
+            if (lbl.startswith(prefix) or (prefix == "non-banking financial" and prefix in lbl)) and cr_id not in seen:
                 nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
                 if len(nums) >= 6:
                     records.append({"series_id": cr_id, "obs_date": obs_date, "value": nums[3], "base_year": "NA"})
@@ -408,11 +408,16 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
                 logger.error("rbi_dbie sub-feed FAILED [%s]: %s", name, exc)
                 errors.append(f"{name}: {exc}")
 
-        # Derive System CD Ratio = Total Bank Credit / (Demand Deposits + Time Deposits) * 100
+        # Derive System CD Ratio & Bankers' Liquidity % NDTL from RBI Tables 6, 11, 15
         vals: dict[str, tuple[dt.date, float]] = {}
         for b in bundles:
             for rec in b["records"]:
-                if rec["series_id"] in {"RBI_TOTAL_BANK_CREDIT_CR", "RBI_DEMAND_DEPOSITS_CR", "RBI_TIME_DEPOSITS_CR"}:
+                if rec["series_id"] in {
+                    "RBI_TOTAL_BANK_CREDIT_CR",
+                    "RBI_DEMAND_DEPOSITS_CR",
+                    "RBI_TIME_DEPOSITS_CR",
+                    "RBI_BANKERS_DEPOSITS_CR",
+                }:
                     d_obj = rec["obs_date"] if isinstance(rec["obs_date"], dt.date) else dt.date.fromisoformat(str(rec["obs_date"]))
                     vals[rec["series_id"]] = (d_obj, float(rec["value"]))
         if {"RBI_TOTAL_BANK_CREDIT_CR", "RBI_DEMAND_DEPOSITS_CR", "RBI_TIME_DEPOSITS_CR"} <= vals.keys():
@@ -420,12 +425,20 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
             if dep > 0:
                 cd_ratio = round((vals["RBI_TOTAL_BANK_CREDIT_CR"][1] / dep) * 100.0, 2)
                 cd_date = vals["RBI_TOTAL_BANK_CREDIT_CR"][0]
+                derived_recs: list[ObservationRecord] = [
+                    {"series_id": "RBI_SCB_CD_RATIO", "obs_date": cd_date, "value": cd_ratio, "base_year": "NA"}
+                ]
+                if "RBI_BANKERS_DEPOSITS_CR" in vals:
+                    liq_pct = round((vals["RBI_BANKERS_DEPOSITS_CR"][1] / dep) * 100.0, 2)
+                    derived_recs.append(
+                        {"series_id": "RBI_DURABLE_LIQUIDITY_PCT_NDTL", "obs_date": cd_date, "value": liq_pct, "base_year": "NA"}
+                    )
                 bundles.append(
                     {
                         "filename": f"rbi_scb_cd_ratio_{cd_date.isoformat()}.json",
                         "raw_bytes": f'{{"cd_ratio_pct": {cd_ratio}, "obs_date": "{cd_date.isoformat()}"}}'.encode("utf-8"),
                         "native_freq": "M",
-                        "records": [{"series_id": "RBI_SCB_CD_RATIO", "obs_date": cd_date, "value": cd_ratio, "base_year": "NA"}],
+                        "records": derived_recs,
                         "source_url": RBI_BULLETIN_URL,
                     }
                 )

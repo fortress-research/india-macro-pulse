@@ -60,7 +60,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D2_06_HOUSING_CYCLE": IndicatorSpec("level", "RERA_PROJECT_LAUNCHES"),
     "D2_07_DISCRETIONARY_SERVICES": IndicatorSpec("level", "DGCA_DOMESTIC_PAX"),
     "D2_08_PETROL_CONSUMPTION": IndicatorSpec("level", "PPAC_PETROL_CONSUMPTION_TMT"),
-    "D2_09_PERSONAL_INCOME_TAX": IndicatorSpec("level", "CGA_PERSONAL_INCOME_TAX"),
+    "D2_09_PERSONAL_INCOME_TAX": IndicatorSpec("level", "CGA_NET_TAX_REVENUE_CR"),
     "D2_10_GOLD_LOANS_VS_PRICE": IndicatorSpec("yoy", "WB_CMO_GOLD_USD"),
     # Domain 3: Inflation & Prices
     "D3_01_CPI_HEADLINE_CORE": IndicatorSpec("yoy", "MOSPI_CPI_COMBINED_GENERAL", target_base_a="2012"),
@@ -95,7 +95,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D5_02_SECTORAL_CREDIT_REAL_MFG": IndicatorSpec("level", "RBI_CREDIT_INDUSTRY_YOY"),
     "D5_03_UNSECURED_RETAIL_GAP": IndicatorSpec("level", "RBI_UNSECURED_RETAIL_GAP"),
     "D5_04_NBFC_CREDIT_MATURITY_WALL": IndicatorSpec("level", "RBI_CREDIT_NBFC_YOY"),
-    "D5_05_CORP_BOND_SPREADS": IndicatorSpec("level", "NSE_AA_AAA_SPREAD_BPS"),
+    "D5_05_CORP_BOND_SPREADS": IndicatorSpec("level", "RBI_CP_OUTSTANDING_CR"),
     "D5_06_RATING_ACTIONS_INC": IndicatorSpec("level", "CRA_UPGRADE_DOWNGRADE_RATIO"),
     "D5_07_NACH_RETURN_RATES": IndicatorSpec("level", "NPCI_NACH_VAL"),
     "D5_08_BANK_ASSET_QUALITY_GNPA": IndicatorSpec("level", "BASEL_SYSTEM_GNPA_PCT"),
@@ -103,12 +103,12 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D5_10_BASEL_SECTOR_EXPOSURE": IndicatorSpec("level", "BASEL_SECTOR_EXPOSURE_PCT"),
     # Domain 6: Fiscal & Government
     "D6_01_CENTRAL_CAPEX_IEBR": IndicatorSpec("level", "CGA_CENTRAL_CAPEX_PCT_BE"),
-    "D6_02_MINISTRY_CAPEX": IndicatorSpec("level", "CGA_MINISTRY_CAPEX_CR"),
+    "D6_02_MINISTRY_CAPEX": IndicatorSpec("level", "CGA_CENTRAL_CAPEX_CR"),
     "D6_03_FISCAL_DEFICIT_CAPEX_REVEX": IndicatorSpec("level", "CGA_FISCAL_DEFICIT_PCT_BE"),
     "D6_04_STATE_CAPEX_COMMITTED": IndicatorSpec("level", "CAG_STATE_CAPEX_CR"),
     "D6_05_NET_DIRECT_TAX_BUOYANCY": IndicatorSpec("level", "CGA_DIRECT_TAX_BUOYANCY"),
     "D6_06_NET_DOMESTIC_GST_STATE": IndicatorSpec("level", "GST_NET_DOMESTIC_CR"),
-    "D6_07_SUBSIDY_RUN_RATE": IndicatorSpec("level", "CGA_MAJOR_SUBSIDIES_CR"),
+    "D6_07_SUBSIDY_RUN_RATE": IndicatorSpec("spread_level", "CGA_REVENUE_EXPENDITURE_CR", "CGA_INTEREST_PAYMENTS_CR"),
     "D6_08_GEN_GOVT_BORROWING_GDP": IndicatorSpec("level", "RBI_GEN_GOVT_DISBURSEMENTS_CR"),
     "D6_09_SDL_GSEC_SPREAD": IndicatorSpec("level", "FBIL_SDL_10Y_SPREAD_BPS"),
     "D6_10_DISCOM_PRAAPTI_ACS_ARR": IndicatorSpec("level", "PRAAPTI_DISCOM_OVERDUES_CR"),
@@ -125,11 +125,11 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D7_10_GLOBAL_DEMAND_FREIGHT": IndicatorSpec("level", "FRED_DTWEXBGS"),
     # Domain 8: Capital Flows & Market Plumbing
     "D8_01_FPI_FLOWS_SECTOR_WT": IndicatorSpec("level", "NSE_FII_NET_CR"),
-    "D8_02_FPI_COUNTRY_AUC": IndicatorSpec("level", "NSDL_FPI_STICKY_AUC_PCT"),
+    "D8_02_FPI_COUNTRY_AUC": IndicatorSpec("level", "NSDL_FPI_DERIV_OI_CR"),
     "D8_03_GLOBAL_RISK_APPETITE": IndicatorSpec("level", "FRED_DFII10"),
     "D8_04_DAILY_DII_MF_INS": IndicatorSpec("level", "NSE_DII_NET_CR"),
     "D8_05_MF_IMPLIED_FLOWS": IndicatorSpec("level", "AMFI_NAV_MEDIAN_INDEX"),
-    "D8_06_SIP_STOPPAGE_REDEMPTION": IndicatorSpec("level", "AMFI_SIP_GROSS_CR"),
+    "D8_06_SIP_STOPPAGE_REDEMPTION": IndicatorSpec("level", "AMFI_ACTIVE_SCHEMES_COUNT"),
     "D8_07_MF_CASH_SMID_CROWDING": IndicatorSpec("level", "AMFI_ACTIVE_MF_CASH_PCT"),
     "D8_08_NET_SECONDARY_BID": IndicatorSpec("level", "NSE_BLOCK_DEALS_VAL_CR"),
     "D8_09_RETAIL_LEVERAGE_MTF_FO": IndicatorSpec("level", "NSE_MTF_EOD_OUTSTANDING_CR"),
@@ -146,7 +146,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D9_09_PROMOTER_BUY_CLUSTERS": IndicatorSpec("level", "NSE_PROMOTER_BUY_CLUSTERS"),
     "D9_10_CONCALL_DIFFUSION": IndicatorSpec("level", "CONCALL_DIFFUSION_NET"),
     "D9_11_CAPE_SHILLER_PE": IndicatorSpec("level", "NSE_NIFTY50_PE"),
-    "D9_12_BUFFET_MCAP_GDP": IndicatorSpec("level", "NSE_INT_NIFTY500_MCAP_CR"),
+    "D9_12_BUFFET_MCAP_GDP": IndicatorSpec("ratio_4q_sum", "NSE_TOTAL_MCAP_CR", "MOSPI_GDP_NOMINAL_Q", "NA", "2022-23", scale=100.0),
     "D9_13_NIFTY_FWD_PE_1Y": IndicatorSpec("level", "MANUAL_NIFTY_FWD_PE_1Y"),
     "D9_14_BYEY_SPREAD": IndicatorSpec("spread_level", "FBIL_GSEC_10Y", "NSE_NIFTY50_EARNINGS_YIELD", scale=100.0),
 }
@@ -274,6 +274,18 @@ def _compute_raw_series(store: MacroStore, spec: IndicatorSpec, native_freq: str
         merged = merged[merged["value_latest_b"] != 0]
         merged["value_latest"] = (merged["value_latest_a"] / merged["value_latest_b"]) * spec.scale
         merged["value_first_print"] = (merged["value_first_print_a"] / merged["value_first_print_b"]) * spec.scale
+    elif spec.kind == "ratio_4q_sum":
+        b_roll = df_b.copy().sort_values("obs_date")
+        b_roll["sum4_l"] = b_roll["value_latest"].rolling(4).sum()
+        b_roll["sum4_f"] = b_roll["value_first_print"].rolling(4).sum()
+        b_roll = b_roll.dropna(subset=["sum4_l"]).assign(_dt=pd.to_datetime(b_roll["obs_date"])).sort_values("_dt")
+        m4 = pd.merge_asof(
+            a_dt, b_roll[["_dt", "sum4_l", "sum4_f"]], on="_dt", direction="backward"
+        ).dropna(subset=["value_latest", "sum4_l"])
+        m4 = m4[m4["sum4_l"] != 0]
+        m4["value_latest"] = (m4["value_latest"] / m4["sum4_l"]) * spec.scale
+        m4["value_first_print"] = (m4["value_first_print"] / m4["sum4_f"]) * spec.scale
+        return m4[["obs_date", "value_latest", "value_first_print"]].reset_index(drop=True)
     else:
         raise ValueError(f"Unsupported indicator spec kind: {spec.kind}")
 

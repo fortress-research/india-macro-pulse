@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 NSE_FIIDII_URL = "https://www.nseindia.com/api/fiidiiTradeReact"
 NSE_BLOCK_DEAL_URL = "https://www.nseindia.com/api/block-deal"
 NSE_ALL_INDICES_URL = "https://www.nseindia.com/api/allIndices"
+NSE_MARKET_STATUS_URL = "https://www.nseindia.com/api/marketStatus"
 NSE_FO_OI_URL_TMPL = "https://nsearchives.nseindia.com/content/nsccl/fao_participant_oi_{ddmmyyyy}.csv"
 NSE_MTF_URL_TMPL = "https://nsearchives.nseindia.com/content/equities/mrg_trading_{ddmmyy}.zip"
 
@@ -468,6 +469,36 @@ def _extract_public_all_indices(session: requests.Session) -> ExtractorBundle:
     }
 
 
+def _extract_public_market_cap(session: requests.Session) -> ExtractorBundle:
+    """Fetch official NSE Total Market Cap (Rs Cr & USD Tn) from public marketStatus API."""
+    resp = fetch_with_retry(
+        NSE_MARKET_STATUS_URL,
+        headers={"Referer": "https://www.nseindia.com/"},
+        session=session,
+        timeout=25,
+    )
+    payload = resp.json()
+    mc = payload.get("marketcap") or {}
+    mcap_cr = _parse_float(mc.get("marketCapinCRRupees"))
+    mcap_usd_tn = _parse_float(mc.get("marketCapinTRDollars"))
+    if mcap_cr is None:
+        raise ValueError("NSE marketStatus API missing marketCapinCRRupees")
+
+    obs_date = _parse_nse_date(str(mc.get("timeStamp") or "")) or dt.date.today()
+    records: list[ObservationRecord] = [
+        {"series_id": "NSE_TOTAL_MCAP_CR", "obs_date": obs_date, "value": mcap_cr, "base_year": "NA"}
+    ]
+    if mcap_usd_tn is not None:
+        records.append({"series_id": "NSE_TOTAL_MCAP_USD_TN", "obs_date": obs_date, "value": mcap_usd_tn, "base_year": "NA"})
+    return {
+        "filename": f"nse_market_cap_{obs_date.isoformat()}.json",
+        "raw_bytes": resp.content,
+        "native_freq": "D",
+        "records": records,
+        "source_url": NSE_MARKET_STATUS_URL,
+    }
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Run public NSE daily archives plus optional internal NSE connector adapter."""
     bundles: list[ExtractorBundle] = []
@@ -476,6 +507,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         bundles.append(_extract_public_fiidii(session))
         bundles.append(_extract_public_block_deals(session))
         bundles.append(_extract_public_all_indices(session))
+        bundles.append(_extract_public_market_cap(session))
         bundles.extend(_extract_public_fo_participant_oi(session, mode=mode))
         bundles.extend(_extract_public_mtf(session, mode=mode))
     finally:
