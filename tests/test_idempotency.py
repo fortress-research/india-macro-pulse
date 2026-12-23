@@ -239,6 +239,7 @@ def test_landing_27_history_depth() -> None:
         "D5_05_CORP_BOND_SPREADS",
         "D6_01_CENTRAL_CAPEX_IEBR",
         "D6_03_FISCAL_DEFICIT_CAPEX_REVEX",
+        "D6_06_NET_DOMESTIC_GST_STATE",
         "D7_03_EXTERNAL_SOLVENCY_COMPOSITE",
         "D8_08_NET_SECONDARY_BID",
     }
@@ -254,7 +255,7 @@ def test_landing_27_history_depth() -> None:
             GROUP BY 1
             """
         ).fetchall()
-        assert len(rows) >= 20, f"Expected >=20 Landing-27 indicators in Gold, found {len(rows)}"
+        assert len(rows) >= 24, f"Expected >=24 Landing-27 indicators in Gold, found {len(rows)}"
 
         shallow = [
             (ind_id, cnt)

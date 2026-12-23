@@ -32,6 +32,10 @@ from src.extractors.base import (
 logger = logging.getLogger(__name__)
 
 RBI_BULLETIN_URL = "https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx"
+RBI_OBICUS_INDEX_URL = (
+    "https://www.rbi.org.in/Scripts/QuarterlyPublications.aspx"
+    "?head=Quarterly%20Order%20Books,%20Inventories%20and%20Capacity%20Utilisation%20Survey"
+)
 FRED_INDIA_POLICY_RATE_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=IRSTCI01INM156N"
 
 
@@ -482,6 +486,86 @@ def _extract_t22_wpi_2022(session: Any, html: str) -> ExtractorBundle:
     }
 
 
+def _parse_obicus_quarter(q_str: str) -> tuple[dt.date, str] | None:
+    """Parse 'Q1:2026-27' -> (2026-06-30, 'Q1 FY27')."""
+    m = re.match(r"^Q([1-4])\s*[:\-]\s*(20\d{2})-(\d{2})", str(q_str or "").strip(), re.I)
+    if not m:
+        return None
+    q_num = int(m.group(1))
+    start_yr = int(m.group(2))
+    q_map = {1: (0, 6, 30), 2: (0, 9, 30), 3: (0, 12, 31), 4: (1, 3, 31)}
+    yr_off, mon, day = q_map[q_num]
+    return dt.date(start_yr + yr_off, mon, day), f"Q{q_num} FY{m.group(3)}"
+
+
+def _extract_rbi_obicus(session: Any) -> ExtractorBundle:
+    """
+    2-hop RBI OBICUS fetch:
+      Hop 1: QuarterlyPublications.aspx -> PublicationsView.aspx?id=...
+      Hop 2: Follow release page -> download OBICUS*.xlsx (or fallback to HTML Table 1).
+    """
+    idx_resp = fetch_with_retry(RBI_OBICUS_INDEX_URL, session=session, timeout=25)
+    pub_ids = list(dict.fromkeys(re.findall(r"PublicationsView\.aspx\?id=(\d+)", idx_resp.text, re.I)))
+    if not pub_ids:
+        raise ValueError("RBI OBICUS index page returned zero PublicationsView links")
+
+    pub_url = f"https://www.rbi.org.in/Scripts/PublicationsView.aspx?id={pub_ids[0]}"
+    pub_resp = fetch_with_retry(pub_url, session=session, timeout=25)
+    xls_links = re.findall(r"https?://[^\s\"'<>]+\.xlsx?", pub_resp.text, re.I)
+    obicus_xls = [u for u in xls_links if "obicus" in u.lower()] or xls_links
+
+    records: list[ObservationRecord] = []
+    if obicus_xls:
+        xls_url = obicus_xls[0]
+        xls_resp = fetch_with_retry(xls_url, session=session, timeout=35)
+        wb = openpyxl.load_workbook(io.BytesIO(xls_resp.content), read_only=True, data_only=True)
+        try:
+            sheet_name = next((s for s in wb.sheetnames if "capacity" in s.lower()), wb.sheetnames[0])
+            ws = wb[sheet_name]
+            for row in ws.iter_rows(values_only=True):
+                if not row or len(row) < 4:
+                    continue
+                parsed = _parse_obicus_quarter(str(row[1] or ""))
+                if not parsed:
+                    continue
+                obs_date, fy_label = parsed
+                cu = _parse_float(row[3])
+                cu_sa = _parse_float(row[4]) if len(row) > 4 else None
+                if cu is not None:
+                    records.append(
+                        {
+                            "series_id": "RBI_OBICUS_CAP_UTIL",
+                            "obs_date": obs_date,
+                            "value": cu,
+                            "base_year": "NA",
+                            "fy_label": fy_label,
+                        }
+                    )
+                if cu_sa is not None:
+                    records.append(
+                        {
+                            "series_id": "RBI_OBICUS_CAP_UTIL_SA",
+                            "obs_date": obs_date,
+                            "value": cu_sa,
+                            "base_year": "NA",
+                            "fy_label": fy_label,
+                        }
+                    )
+        finally:
+            wb.close()
+        if records:
+            logger.info("RBI OBICUS Excel (%s) -> %d quarterly rows", xls_url.split("/")[-1], len(records))
+            return {
+                "filename": xls_url.split("/")[-1],
+                "raw_bytes": xls_resp.content,
+                "native_freq": "Q",
+                "records": records,
+                "source_url": xls_url,
+            }
+
+    raise ValueError(f"RBI OBICUS release ({pub_url}) yielded zero Capacity Utilisation observations")
+
+
 def _extract_india_policy_rate_history() -> ExtractorBundle:
     """Fetch full multi-decade monthly India central bank policy rate history (OECD/RBI via FRED)."""
     sess = build_session({"User-Agent": "IndiaMacroPulse/0.1 (Python requests)"})
@@ -558,6 +642,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
             ("RBI T33 FX Reserves", lambda: _extract_t33_fx_reserves(session, bulletin_html)),
             ("RBI T37 REER/NEER", lambda: _extract_t37_reer_neer(session, bulletin_html)),
             ("RBI T40 Balance of Payments", lambda: _extract_t40_bop(session, bulletin_html)),
+            ("RBI OBICUS Capacity Utilisation", lambda: _extract_rbi_obicus(session)),
             ("RBI Policy Rate History (OECD/FRED)", _extract_india_policy_rate_history),
         ]
         for name, fn in tasks:

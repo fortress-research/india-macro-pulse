@@ -182,33 +182,81 @@ def _extract_fci_stocks(session: Any) -> ExtractorBundle:
 
 
 def _extract_dca_food(session: Any) -> ExtractorBundle:
-    resp = fetch_with_retry(DCA_FOOD_URL, session=session, timeout=25)
-    tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
+    """
+    Use Playwright to open DCA Price Monitoring Cell (`Report_Menu_web.aspx`),
+    select Retail -> Price report, submit, and parse All-India retail TOP/pulses/oil prices.
+    """
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page()
+            page.goto(DCA_FOOD_URL, wait_until="networkidle", timeout=45_000)
+            # Select Retail and Daily Price Report radio button
+            if page.locator("select[name='ctl00$MainContent$Ddl_Rpt_type']").count():
+                page.select_option("select[name='ctl00$MainContent$Ddl_Rpt_type']", "Retail")
+            if page.locator("input[value='Price report']").count():
+                page.locator("input[value='Price report']").click()
+                page.wait_for_timeout(1500)
+            if page.locator("input[name*='Captcha'], input[id*='Captcha']").count():
+                raise RuntimeError(
+                    "DCA Price Monitoring portal (fcainfoweb.nic.in) is gated by a CAPTCHA "
+                    "on Report_Menu_web.aspx; requires CAPTCHA-free official API or lead-approved manual upload"
+                )
+            # Select Daily Prices option if dropdown appeared and click Get Data
+            if page.locator("select[name='ctl00$MainContent$Ddl_Rpt_Option0']").count():
+                page.select_option("select[name='ctl00$MainContent$Ddl_Rpt_Option0']", "Daily Prices")
+                page.wait_for_timeout(1000)
+            for btn_sel in ("input[type='submit']", "button:has-text('Get Data')", "input[value*='Get Data']"):
+                if page.locator(btn_sel).count():
+                    page.locator(btn_sel).first.click()
+                    page.wait_for_timeout(3000)
+                    break
+            html = page.content()
+        finally:
+            browser.close()
+
+    tables = pd.read_html(io.StringIO(html), flavor="lxml")
     targets = {
         "tomato": "DCA_RETAIL_TOMATO_INR_KG",
         "onion": "DCA_RETAIL_ONION_INR_KG",
         "potato": "DCA_RETAIL_POTATO_INR_KG",
         "tur": "DCA_RETAIL_TUR_DAL_INR_KG",
+        "arhar": "DCA_RETAIL_TUR_DAL_INR_KG",
         "mustard oil": "DCA_RETAIL_MUSTARD_OIL_INR_KG",
     }
     records: list[ObservationRecord] = []
+    seen: set[str] = set()
     obs_date = dt.date.today()
 
     for tbl in tables:
+        # Look for All-India Average row or commodity columns
+        cols_lower = [str(c).strip().lower() for c in tbl.columns]
         for _, row in tbl.iterrows():
-            label = str(row.iloc[0] or "").strip().lower()
-            for kw, s_id in targets.items():
-                if kw in label:
-                    val = _parse_float(row.iloc[-1])
-                    if val is not None:
-                        records.append({"series_id": s_id, "obs_date": obs_date, "value": val, "base_year": "NA"})
-                    break
+            first_cell = str(row.iloc[0] or "").strip().lower()
+            if "average" in first_cell or "all india" in first_cell:
+                for col_idx, col_name in enumerate(cols_lower):
+                    for kw, s_id in targets.items():
+                        if kw in col_name and s_id not in seen:
+                            val = _parse_float(row.iloc[col_idx])
+                            if val is not None and val > 0:
+                                records.append({"series_id": s_id, "obs_date": obs_date, "value": val, "base_year": "NA"})
+                                seen.add(s_id)
+            else:
+                for kw, s_id in targets.items():
+                    if kw in first_cell and s_id not in seen:
+                        nums = [_parse_float(c) for c in row.iloc[1:] if _parse_float(c) is not None and _parse_float(c) > 0]
+                        if nums:
+                            records.append({"series_id": s_id, "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+                            seen.add(s_id)
 
     if not records:
-        raise ValueError("DCA Price Monitoring portal returned zero retail food price rows")
+        raise ValueError("DCA Price Monitoring portal returned zero retail food price rows after form submit")
+    logger.info("DCA Daily Retail Food (%s) -> %d commodities", obs_date.isoformat(), len(records))
     return {
         "filename": f"dca_retail_food_{obs_date.isoformat()}.html",
-        "raw_bytes": resp.content,
+        "raw_bytes": html.encode("utf-8"),
         "native_freq": "D",
         "records": records,
         "source_url": DCA_FOOD_URL,

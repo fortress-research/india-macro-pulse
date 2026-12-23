@@ -18,6 +18,8 @@ import re
 from typing import Any
 
 import openpyxl
+import pdfplumber
+import urllib3
 
 from src.extractors.base import (
     ExtractorBundle,
@@ -27,9 +29,17 @@ from src.extractors.base import (
     fetch_with_retry,
 )
 
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
 
 RBI_BULLETIN_URL = "https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx"
+GST_NEWS_API_URL = "https://www.gst.gov.in/fomessage/newsupdates"
+GST_KNOWN_PDFS = (
+    "https://tutorial.gst.gov.in/downloads/news/final_monthly_gst_data_for_nov_2026_for_publishing.pdf",
+    "https://tutorial.gst.gov.in/downloads/news/gst_revenue_report_final_for_publishing_oct_2026.pdf",
+    "https://tutorial.gst.gov.in/downloads/news/final_gst_revenue_report_for_publishing_monthly_sep_2026.pdf",
+    "https://tutorial.gst.gov.in/downloads/news/final_monthly_gst_data_for_may_2026_for_publishing.pdf",
+)
 
 
 def _parse_float(val: Any) -> float | None:
@@ -170,20 +180,123 @@ def _extract_rbi_combined_govt_t48(session: Any, html: str) -> ExtractorBundle:
     }
 
 
+def _clean_indian_pdf_num(token: str) -> float | None:
+    """Fix pdfplumber digit-spacing artifacts like '1 2,761' or '1 ,37,996' -> 12761.0."""
+    cleaned = re.sub(r"\s+", "", token).replace(",", "")
+    try:
+        return float(cleaned)
+    except ValueError:
+        return None
+
+
+def parse_gst_monthly_pdf(raw_bytes: bytes) -> list[ObservationRecord]:
+    """Parse official GST Gross & Net Collections PDF Page 1 for Monthly Current & Prior-Year values."""
+    with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+        page1 = pdf.pages[0].extract_text() or ""
+
+    # Header: "GST Gross and Net Collections as on 31/10/2026" (or MM/DD/YYYY in some releases)
+    m_dt = re.search(r"as\s+on\s+(\d{1,2})/(\d{1,2})/(20\d{2})", page1, re.I)
+    if not m_dt:
+        raise ValueError("GST monthly PDF Page 1 missing 'as on DD/MM/YYYY' date header")
+    part1, part2, yr = int(m_dt.group(1)), int(m_dt.group(2)), int(m_dt.group(3))
+    month = part1 if part2 > 12 else part2
+    obs_date = _month_end(yr, month)
+    prev_yr_date = _month_end(obs_date.year - 1, obs_date.month)
+
+    row_patterns = [
+        ("GST_GROSS_DOMESTIC_CR", r"Gross\s+Domestic\s+Revenue\s+([^\n]+)"),
+        ("GST_IMPORT_IGST_CR", r"Gross\s+Import\s+Revenue\s+([^\n]+)"),
+        ("GST_TOTAL_GROSS_CR", r"Total\s+Gross\s+GST\s+Revenue\s+([^\n]+)"),
+        ("GST_DOMESTIC_REFUNDS_CR", r"Refund\s*-\s*Domestic\s+([^\n]+)"),
+        ("GST_NET_DOMESTIC_CR", r"Net\s+Domestic\s+Revenue\s+([^\n]+)"),
+        ("GST_TOTAL_NET_CR", r"Total\s+Net\s+GST\s+Revenue\s+([^\n]+)"),
+    ]
+
+    records: list[ObservationRecord] = []
+    for s_id, pat in row_patterns:
+        m = re.search(pat, page1, re.I)
+        if not m:
+            continue
+        # Extract the two monthly numbers before the first '%' (PrevYrMonth, CurrMonth)
+        line_tail = m.group(1).split("%")[0]
+        # Collapse single-space OCR split inside Indian comma-grouped numbers (e.g., '1 ,25,334' or '5 0,796')
+        # Fix PDF digit-spacing artifacts like "1 ,25,334" or "5 2,031" without merging adjacent columns
+        normalized = re.sub(r"(?<!\d)(\d)\s+(?=,|\d,)", r"\1", line_tail)
+        tokens = re.findall(r"\d[\d,]*\d|\d+", normalized)
+        nums = [_clean_indian_pdf_num(t) for t in tokens]
+        nums = [n for n in nums if n is not None and n > 100]
+        if len(nums) >= 2:
+            records.append({"series_id": s_id, "obs_date": prev_yr_date, "value": nums[0], "base_year": "NA"})
+            records.append({"series_id": s_id, "obs_date": obs_date, "value": nums[1], "base_year": "NA"})
+
+    if not records:
+        raise ValueError("GST monthly PDF Page 1 parsed zero Net/Gross GST revenue rows")
+    return records
+
+
+def _extract_gst_monthly_pdfs(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """Discover and parse official monthly GST revenue PDFs from gst.gov.in / tutorial.gst.gov.in."""
+    pdf_urls: list[str] = []
+    try:
+        resp = fetch_with_retry(GST_NEWS_API_URL, session=session, timeout=20)
+        found = re.findall(
+            r"https?://tutorial\.gst\.gov\.in/downloads/news/[A-Za-z0-9_.\-%]+\.pdf",
+            resp.text,
+            re.I,
+        )
+        for u in found:
+            low = u.lower()
+            if ("gst_revenue" in low or "monthly_gst" in low) and u not in pdf_urls:
+                pdf_urls.append(u)
+    except Exception as exc:
+        logger.warning("GST news API discovery warning: %s", exc)
+
+    for fallback_u in GST_KNOWN_PDFS:
+        if fallback_u not in pdf_urls:
+            pdf_urls.append(fallback_u)
+
+    target_urls = pdf_urls if mode == "backfill" else pdf_urls[:1]
+    bundles: list[ExtractorBundle] = []
+    for pdf_url in target_urls:
+        try:
+            pdf_resp = fetch_with_retry(pdf_url, session=session, timeout=30)
+            records = parse_gst_monthly_pdf(pdf_resp.content)
+            fname = pdf_url.split("/")[-1]
+            bundles.append(
+                {
+                    "filename": fname,
+                    "raw_bytes": pdf_resp.content,
+                    "native_freq": "M",
+                    "records": records,
+                    "source_url": pdf_url,
+                }
+            )
+            logger.info("GST Monthly PDF (%s) -> %d rows", fname, len(records))
+        except Exception as exc:
+            logger.warning("Skipping GST PDF %s: %s", pdf_url, exc)
+
+    if not bundles:
+        raise ValueError("No official monthly GST revenue PDFs could be parsed from gst.gov.in")
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Extract CGA Union Government Accounts (Table 24) and Combined Govt Finances (Table 48)."""
+    """Extract CGA Union Accounts (T24), Combined Govt Finances (T48), and GST Monthly PDFs."""
     session = build_session()
+    session.verify = False
     bundles: list[ExtractorBundle] = []
     errors: list[str] = []
 
     try:
         bulletin_html = fetch_with_retry(RBI_BULLETIN_URL, session=session, timeout=25).text
-        for name, fn in (
-            ("CGA Union Accounts T24", lambda: _extract_cga_union_accounts_t24(session, bulletin_html)),
-            ("RBI Combined Govt T48", lambda: _extract_rbi_combined_govt_t48(session, bulletin_html)),
-        ):
+        tasks = [
+            ("CGA Union Accounts T24", lambda: [_extract_cga_union_accounts_t24(session, bulletin_html)]),
+            ("RBI Combined Govt T48", lambda: [_extract_rbi_combined_govt_t48(session, bulletin_html)]),
+            ("GST.gov.in Monthly PDFs", lambda: _extract_gst_monthly_pdfs(session, mode=mode)),
+        ]
+        for name, fn in tasks:
             try:
-                bundles.append(fn())
+                bundles.extend(fn())
             except Exception as exc:
                 logger.error("fiscal_cga_gst sub-feed FAILED [%s]: %s", name, exc)
                 errors.append(f"{name}: {exc}")
