@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 NSE_FIIDII_URL = "https://www.nseindia.com/api/fiidiiTradeReact"
 NSE_BLOCK_DEAL_URL = "https://www.nseindia.com/api/block-deal"
+NSE_ALL_INDICES_URL = "https://www.nseindia.com/api/allIndices"
 NSE_FO_OI_URL_TMPL = "https://nsearchives.nseindia.com/content/nsccl/fao_participant_oi_{ddmmyyyy}.csv"
 NSE_MTF_URL_TMPL = "https://nsearchives.nseindia.com/content/equities/mrg_trading_{ddmmyy}.zip"
 
@@ -416,6 +417,57 @@ class InternalNSEConnectorAdapter:
         ]
 
 
+def _extract_public_all_indices(session: requests.Session) -> ExtractorBundle:
+    """Fetch public NSE allIndices JSON (Nifty 50, Nifty 500, Midcap 150, Smallcap 250 Close/PE/PB/DY)."""
+    resp = fetch_with_retry(
+        NSE_ALL_INDICES_URL,
+        headers={"Referer": "https://www.nseindia.com/"},
+        session=session,
+        timeout=25,
+    )
+    payload = resp.json()
+    rows = payload.get("data") or []
+    ts_str = str(payload.get("timestamp") or "")
+    m_dt = re.match(r"^(\d{2}-[A-Za-z]{3}-\d{4})", ts_str)
+    obs_date = _parse_nse_date(m_dt.group(1)) if m_dt else dt.date.today()
+
+    index_map = {
+        "NIFTY 50": "NSE_NIFTY50",
+        "NIFTY 500": "NSE_NIFTY500",
+        "NIFTY MIDCAP 150": "NSE_MIDCAP150",
+        "NIFTY SMALLCAP 250": "NSE_SMALLCAP250",
+    }
+    records: list[ObservationRecord] = []
+    for row in rows:
+        prefix = index_map.get(str(row.get("index") or "").strip().upper())
+        if not prefix:
+            continue
+        for field, suffix in (("last", "CLOSE"), ("pe", "PE"), ("pb", "PB"), ("dy", "DIV_YIELD")):
+            val = _parse_float(row.get(field))
+            if val is not None:
+                records.append({"series_id": f"{prefix}_{suffix}", "obs_date": obs_date, "value": val, "base_year": "NA"})
+        pe_val = _parse_float(row.get("pe"))
+        if pe_val and pe_val > 0 and prefix == "NSE_NIFTY50":
+            records.append(
+                {
+                    "series_id": "NSE_NIFTY50_EARNINGS_YIELD",
+                    "obs_date": obs_date,
+                    "value": round(100.0 / pe_val, 4),
+                    "base_year": "NA",
+                }
+            )
+
+    if not records:
+        raise ValueError("NSE allIndices API returned zero Nifty benchmark valuation rows")
+    return {
+        "filename": f"nse_all_indices_{obs_date.isoformat()}.json",
+        "raw_bytes": resp.content,
+        "native_freq": "D",
+        "records": records,
+        "source_url": NSE_ALL_INDICES_URL,
+    }
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Run public NSE daily archives plus optional internal NSE connector adapter."""
     bundles: list[ExtractorBundle] = []
@@ -423,6 +475,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
     try:
         bundles.append(_extract_public_fiidii(session))
         bundles.append(_extract_public_block_deals(session))
+        bundles.append(_extract_public_all_indices(session))
         bundles.extend(_extract_public_fo_participant_oi(session, mode=mode))
         bundles.extend(_extract_public_mtf(session, mode=mode))
     finally:

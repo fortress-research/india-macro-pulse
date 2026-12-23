@@ -47,7 +47,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D1_04_CAP_UTIL_OBICUS_PMI": IndicatorSpec("level", "RBI_OBICUS_CAP_UTIL"),
     "D1_05_PARIVESH_ORDER_WINS": IndicatorSpec("level", "PARIVESH_EC_CLEARANCES_COUNT"),
     "D1_06_PEAK_POWER_DEMAND": IndicatorSpec("level", "GRID_INDIA_PEAK_DEMAND_MW"),
-    "D1_07_FREIGHT_PULSE": IndicatorSpec("level", "IPA_MAJOR_PORTS_CARGO_MT"),
+    "D1_07_FREIGHT_PULSE": IndicatorSpec("level", "NPCI_FASTAG_VOL"),
     "D1_08_CAP_GOODS_IMPORTS": IndicatorSpec("level", "MOCI_IMPORTS_HS84_USD_MN"),
     "D1_09_DIESEL_BITUMEN": IndicatorSpec("level", "PPAC_DIESEL_CONSUMPTION_TMT"),
     "D1_10_FORMAL_HIRING": IndicatorSpec("level", "EPFO_NET_PAYROLL_LAKHS"),
@@ -80,7 +80,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
         "spread_level", "RBI_POLICY_REPO_RATE", "MOSPI_CPI_YOY_COMBINED_GENERAL", "NA", "2012"
     ),
     "D4_02_DURABLE_LIQUIDITY_NDTL": IndicatorSpec("level", "RBI_DURABLE_LIQUIDITY_PCT_NDTL"),
-    "D4_03_MONEY_SUPPLY_M0_M1_M2": IndicatorSpec("yoy", "RBI_M1_MONEY_SUPPLY"),
+    "D4_03_MONEY_SUPPLY_M0_M1_M2": IndicatorSpec("level", "RBI_M1_YOY"),
     "D4_04_GSEC_CURVE_SLOPE": IndicatorSpec("level", "INDIA_GSEC_10Y_MONTHLY"),
     "D4_05_CP_CD_TBILL_SPREAD": IndicatorSpec("level", "FBIL_TBILL_91D"),
     "D4_06_WACR_TREPS_CORRIDOR": IndicatorSpec(
@@ -89,12 +89,12 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D4_07_RATE_TRANSMISSION": IndicatorSpec("level", "RBI_FRESH_WALR"),
     "D4_08_RBI_FWD_BOOK_OMO_M0": IndicatorSpec("level", "RBI_NET_FX_FORWARD_BOOK"),
     "D4_09_FX_HEDGED_CARRY": IndicatorSpec("spread_level", "INDIA_GSEC_10Y_MONTHLY", "FRED_DGS10"),
-    "D4_10_CIC_GROWTH": IndicatorSpec("yoy", "RBI_CIC_WEEKLY"),
+    "D4_10_CIC_GROWTH": IndicatorSpec("level", "RBI_CIC_YOY"),
     # Domain 5: Banking & Credit Cycle
     "D5_01_SCB_CREDIT_DEPOSIT_CD": IndicatorSpec("level", "RBI_SCB_CD_RATIO"),
     "D5_02_SECTORAL_CREDIT_REAL_MFG": IndicatorSpec("level", "RBI_CREDIT_INDUSTRY_YOY"),
     "D5_03_UNSECURED_RETAIL_GAP": IndicatorSpec("level", "RBI_UNSECURED_RETAIL_GAP"),
-    "D5_04_NBFC_CREDIT_MATURITY_WALL": IndicatorSpec("level", "NSDL_NBFC_SUB1Y_MATURITY"),
+    "D5_04_NBFC_CREDIT_MATURITY_WALL": IndicatorSpec("level", "RBI_CREDIT_NBFC_YOY"),
     "D5_05_CORP_BOND_SPREADS": IndicatorSpec("level", "NSE_AA_AAA_SPREAD_BPS"),
     "D5_06_RATING_ACTIONS_INC": IndicatorSpec("level", "CRA_UPGRADE_DOWNGRADE_RATIO"),
     "D5_07_NACH_RETURN_RATES": IndicatorSpec("level", "NPCI_NACH_VAL"),
@@ -109,7 +109,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D6_05_NET_DIRECT_TAX_BUOYANCY": IndicatorSpec("level", "CGA_DIRECT_TAX_BUOYANCY"),
     "D6_06_NET_DOMESTIC_GST_STATE": IndicatorSpec("level", "GST_NET_DOMESTIC_CR"),
     "D6_07_SUBSIDY_RUN_RATE": IndicatorSpec("level", "CGA_MAJOR_SUBSIDIES_CR"),
-    "D6_08_GEN_GOVT_BORROWING_GDP": IndicatorSpec("level", "RBI_GEN_GOVT_BORROWING_PCT_GDP"),
+    "D6_08_GEN_GOVT_BORROWING_GDP": IndicatorSpec("level", "RBI_GEN_GOVT_DISBURSEMENTS_CR"),
     "D6_09_SDL_GSEC_SPREAD": IndicatorSpec("level", "FBIL_SDL_10Y_SPREAD_BPS"),
     "D6_10_DISCOM_PRAAPTI_ACS_ARR": IndicatorSpec("level", "PRAAPTI_DISCOM_OVERDUES_CR"),
     # Domain 7: External Sector & Currency
@@ -140,15 +140,15 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D9_03_EARNINGS_QUALITY_CFO": IndicatorSpec("level", "XBRL_CORE_CFO_EBITDA"),
     "D9_04_LEVERAGE_ICR_CAPTIER": IndicatorSpec("level", "XBRL_CORE_ICR"),
     "D9_05_CAPEX_PROFIT_QUADRANT": IndicatorSpec("level", "XBRL_CWIP_PAT_RATIO"),
-    "D9_06_BYEY_PB_IMPLIED_ROE": IndicatorSpec("level", "NSE_INT_NIFTY50_PB"),
-    "D9_07_VALUATION_BREADTH": IndicatorSpec("level", "NSE_INT_NIFTY500_PE"),
+    "D9_06_BYEY_PB_IMPLIED_ROE": IndicatorSpec("level", "NSE_NIFTY50_PB"),
+    "D9_07_VALUATION_BREADTH": IndicatorSpec("level", "NSE_NIFTY500_PE"),
     "D9_08_PROMOTER_SELL_PLEDGE": IndicatorSpec("level", "XBRL_PROMOTER_PLEDGE_PCT"),
     "D9_09_PROMOTER_BUY_CLUSTERS": IndicatorSpec("level", "NSE_PROMOTER_BUY_CLUSTERS"),
     "D9_10_CONCALL_DIFFUSION": IndicatorSpec("level", "CONCALL_DIFFUSION_NET"),
-    "D9_11_CAPE_SHILLER_PE": IndicatorSpec("level", "NSE_INT_NIFTY50_PE"),
+    "D9_11_CAPE_SHILLER_PE": IndicatorSpec("level", "NSE_NIFTY50_PE"),
     "D9_12_BUFFET_MCAP_GDP": IndicatorSpec("level", "NSE_INT_NIFTY500_MCAP_CR"),
     "D9_13_NIFTY_FWD_PE_1Y": IndicatorSpec("level", "MANUAL_NIFTY_FWD_PE_1Y"),
-    "D9_14_BYEY_SPREAD": IndicatorSpec("level", "NSE_INT_NIFTY50_BYEY_BPS"),
+    "D9_14_BYEY_SPREAD": IndicatorSpec("spread_level", "FBIL_GSEC_10Y", "NSE_NIFTY50_EARNINGS_YIELD", scale=100.0),
 }
 
 

@@ -113,7 +113,7 @@ def _extract_rbi_fbil_home(session: Any) -> ExtractorBundle:
             assigned.add(idx)
             records.append({"series_id": s_id, "obs_date": mkt_date, "value": yld, "base_year": "NA"})
 
-    # 4. T-Bill Cut-off Yields
+    # 4. T-Bill Cut-off Yields & MCLR / Deposit Rate Transmission
     tbill_patterns = [
         ("FBIL_TBILL_91D", r"91\s*day\s*T-bills\s*:\s*([\d.]+)\s*%"),
         ("FBIL_TBILL_182D", r"182\s*day\s*T-bills\s*:\s*([\d.]+)\s*%"),
@@ -123,6 +123,11 @@ def _extract_rbi_fbil_home(session: Any) -> ExtractorBundle:
         m = re.search(pat, plain, re.I)
         if m:
             records.append({"series_id": s_id, "obs_date": mkt_date, "value": float(m.group(1)), "base_year": "NA"})
+
+    m_mclr = re.search(r"MCLR\s*\(Overnight\)\s*:\s*([\d.]+)\s*%\s*-\s*([\d.]+)\s*%", plain, re.I)
+    if m_mclr:
+        mid_mclr = round((float(m_mclr.group(1)) + float(m_mclr.group(2))) / 2.0, 4)
+        records.append({"series_id": "RBI_FRESH_WALR", "obs_date": fx_date, "value": mid_mclr, "base_year": "NA"})
 
     if not records:
         raise ValueError("RBI/FBIL home page parsed zero rates/yields — check markup changes")

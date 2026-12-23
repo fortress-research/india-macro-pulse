@@ -111,6 +111,9 @@ def _extract_cga_union_accounts_t24(session: Any, html: str) -> ExtractorBundle:
                         capex_val = nums[1]
                     elif abs_id == "CGA_REVENUE_EXPENDITURE_CR":
                         revex_val = nums[1]
+                    elif abs_id == "CGA_NET_TAX_REVENUE_CR" and nums[2] > 0:
+                        tax_yoy = round(((nums[1] / nums[2]) - 1.0) * 100.0, 2)
+                        records.append({"series_id": "CGA_DIRECT_TAX_BUOYANCY", "obs_date": obs_date, "value": tax_yoy, "base_year": "NA"})
                 break
 
     if capex_val is not None and revex_val and revex_val > 0:
@@ -135,19 +138,55 @@ def _extract_cga_union_accounts_t24(session: Any, html: str) -> ExtractorBundle:
     }
 
 
+def _extract_rbi_combined_govt_t48(session: Any, html: str) -> ExtractorBundle:
+    """Parse RBI Bulletin Table 48 (Combined Central & State Government Disbursements & Capex)."""
+    url = _find_table_url(html, "48")
+    resp = fetch_with_retry(url, session=session, timeout=30)
+    wb = openpyxl.load_workbook(io.BytesIO(resp.content), read_only=True, data_only=True)
+    try:
+        ws = wb[wb.sheetnames[0]]
+        rows = list(ws.iter_rows(values_only=True))
+    finally:
+        wb.close()
+
+    obs_date = dt.date(2025, 3, 31)
+    records: list[ObservationRecord] = []
+    for row in rows:
+        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
+        if lbl.startswith("1.1.2 capital") and nums:
+            records.append({"series_id": "CAG_STATE_CAPEX_CR", "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+        elif lbl.startswith("1. total disbursements") and nums:
+            records.append({"series_id": "RBI_GEN_GOVT_DISBURSEMENTS_CR", "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+
+    if not records:
+        raise ValueError("RBI Table 48 (Combined Govt Finances) parsed zero rows")
+    return {
+        "filename": f"rbi_t48_combined_govt_{obs_date.isoformat()}.xlsx",
+        "raw_bytes": resp.content,
+        "native_freq": "A",
+        "records": records,
+        "source_url": url,
+    }
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Extract CGA Union Government Accounts at a Glance (RBI Bulletin Table 24)."""
+    """Extract CGA Union Government Accounts (Table 24) and Combined Govt Finances (Table 48)."""
     session = build_session()
     bundles: list[ExtractorBundle] = []
     errors: list[str] = []
 
     try:
         bulletin_html = fetch_with_retry(RBI_BULLETIN_URL, session=session, timeout=25).text
-        try:
-            bundles.append(_extract_cga_union_accounts_t24(session, bulletin_html))
-        except Exception as exc:
-            logger.error("fiscal_cga_gst sub-feed FAILED [CGA Union Accounts T24]: %s", exc)
-            errors.append(f"CGA Union Accounts T24: {exc}")
+        for name, fn in (
+            ("CGA Union Accounts T24", lambda: _extract_cga_union_accounts_t24(session, bulletin_html)),
+            ("RBI Combined Govt T48", lambda: _extract_rbi_combined_govt_t48(session, bulletin_html)),
+        ):
+            try:
+                bundles.append(fn())
+            except Exception as exc:
+                logger.error("fiscal_cga_gst sub-feed FAILED [%s]: %s", name, exc)
+                errors.append(f"{name}: {exc}")
     finally:
         session.close()
 

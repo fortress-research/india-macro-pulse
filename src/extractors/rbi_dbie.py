@@ -139,6 +139,10 @@ def _extract_t6_money_stock(session: Any, html: str) -> ExtractorBundle:
                 if nums:
                     records.append({"series_id": s_id, "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
                     seen.add(s_id)
+                    # Table 6 cols: [Mar31, PrevYr, Aug31, Sep15, Sep30] -> compute YoY % directly
+                    if s_id == "RBI_M1_MONEY_SUPPLY" and len(nums) >= 5 and nums[1] > 0:
+                        yoy = round(((nums[-1] / nums[1]) - 1.0) * 100.0, 3)
+                        records.append({"series_id": "RBI_M1_YOY", "obs_date": obs_date, "value": yoy, "base_year": "NA"})
                 break
 
     if not records:
@@ -173,6 +177,9 @@ def _extract_t11_reserve_money(session: Any, html: str) -> ExtractorBundle:
                 if nums:
                     records.append({"series_id": s_id, "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
                     seen.add(s_id)
+                    if s_id == "RBI_CIC_WEEKLY" and len(nums) >= 5 and nums[1] > 0:
+                        yoy = round(((nums[-1] / nums[1]) - 1.0) * 100.0, 3)
+                        records.append({"series_id": "RBI_CIC_YOY", "obs_date": obs_date, "value": yoy, "base_year": "NA"})
                 break
 
     if not records:
@@ -199,6 +206,7 @@ def _extract_t15_sectoral_credit(session: Any, html: str) -> ExtractorBundle:
         ("2. industry", "RBI_CREDIT_MANUFACTURING", "RBI_CREDIT_INDUSTRY_YOY"),
         ("2.1 micro and small", "RBI_CREDIT_MICRO_SMALL_CR", "RBI_CREDIT_MICRO_SMALL_YOY"),
         ("3. services", "RBI_CREDIT_SERVICES_CR", "RBI_CREDIT_SERVICES_YOY"),
+        ("3.8 non-banking financial", "RBI_CREDIT_NBFC_CR", "RBI_CREDIT_NBFC_YOY"),
         ("4. personal loans", "RBI_CREDIT_PERSONAL_CR", "RBI_CREDIT_PERSONAL_YOY"),
     ]
     records: list[ObservationRecord] = []
@@ -347,8 +355,34 @@ def _extract_t40_bop(session: Any, html: str) -> ExtractorBundle:
     }
 
 
+def _extract_t29_commercial_paper(session: Any, html: str) -> ExtractorBundle:
+    url = _find_table_url(html, "29")
+    resp = fetch_with_retry(url, session=session, timeout=30)
+    rows = _load_rows(resp.content)
+    obs_date = _detect_latest_month_date(rows)
+
+    records: list[ObservationRecord] = []
+    for row in rows:
+        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        if lbl.startswith("1. amount outstanding"):
+            nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
+            if nums:
+                records.append({"series_id": "RBI_CP_OUTSTANDING_CR", "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+            break
+
+    if not records:
+        raise ValueError("RBI Table 29 (Commercial Paper) parsed zero rows")
+    return {
+        "filename": f"rbi_t29_cp_{obs_date.isoformat()}.xlsx",
+        "raw_bytes": resp.content,
+        "native_freq": "F",
+        "records": records,
+        "source_url": url,
+    }
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Extract all core RBI Monthly Bulletin Excel workbooks (4A, 6, 11, 15, 33, 37, 40)."""
+    """Extract all core RBI Monthly Bulletin Excel workbooks (4A, 6, 11, 15, 29, 33, 37, 40)."""
     session = build_session()
     bundles: list[ExtractorBundle] = []
     errors: list[str] = []
@@ -360,6 +394,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
             ("RBI T6 Money Stock", lambda: _extract_t6_money_stock(session, bulletin_html)),
             ("RBI T11 Reserve Money", lambda: _extract_t11_reserve_money(session, bulletin_html)),
             ("RBI T15 Sectoral Credit", lambda: _extract_t15_sectoral_credit(session, bulletin_html)),
+            ("RBI T29 Commercial Paper", lambda: _extract_t29_commercial_paper(session, bulletin_html)),
             ("RBI T33 FX Reserves", lambda: _extract_t33_fx_reserves(session, bulletin_html)),
             ("RBI T37 REER/NEER", lambda: _extract_t37_reer_neer(session, bulletin_html)),
             ("RBI T40 Balance of Payments", lambda: _extract_t40_bop(session, bulletin_html)),
@@ -372,6 +407,28 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
             except Exception as exc:
                 logger.error("rbi_dbie sub-feed FAILED [%s]: %s", name, exc)
                 errors.append(f"{name}: {exc}")
+
+        # Derive System CD Ratio = Total Bank Credit / (Demand Deposits + Time Deposits) * 100
+        vals: dict[str, tuple[dt.date, float]] = {}
+        for b in bundles:
+            for rec in b["records"]:
+                if rec["series_id"] in {"RBI_TOTAL_BANK_CREDIT_CR", "RBI_DEMAND_DEPOSITS_CR", "RBI_TIME_DEPOSITS_CR"}:
+                    d_obj = rec["obs_date"] if isinstance(rec["obs_date"], dt.date) else dt.date.fromisoformat(str(rec["obs_date"]))
+                    vals[rec["series_id"]] = (d_obj, float(rec["value"]))
+        if {"RBI_TOTAL_BANK_CREDIT_CR", "RBI_DEMAND_DEPOSITS_CR", "RBI_TIME_DEPOSITS_CR"} <= vals.keys():
+            dep = vals["RBI_DEMAND_DEPOSITS_CR"][1] + vals["RBI_TIME_DEPOSITS_CR"][1]
+            if dep > 0:
+                cd_ratio = round((vals["RBI_TOTAL_BANK_CREDIT_CR"][1] / dep) * 100.0, 2)
+                cd_date = vals["RBI_TOTAL_BANK_CREDIT_CR"][0]
+                bundles.append(
+                    {
+                        "filename": f"rbi_scb_cd_ratio_{cd_date.isoformat()}.json",
+                        "raw_bytes": f'{{"cd_ratio_pct": {cd_ratio}, "obs_date": "{cd_date.isoformat()}"}}'.encode("utf-8"),
+                        "native_freq": "M",
+                        "records": [{"series_id": "RBI_SCB_CD_RATIO", "obs_date": cd_date, "value": cd_ratio, "base_year": "NA"}],
+                        "source_url": RBI_BULLETIN_URL,
+                    }
+                )
     finally:
         session.close()
 
