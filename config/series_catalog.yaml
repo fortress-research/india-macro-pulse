@@ -1050,7 +1050,7 @@ indicators:
   - indicator_id: "D7_06_INDIAN_CRUDE_INR"
     excel_row: 67
     domain: "7. External Sector & Currency"
-    name: "Indian basket crude in INR"
+    name: "Indian basket crude (USD/bbl)"
     construction_logic: "Above $90/bbl brings windfall-tax and CAD risk"
     extractor_module: "energy_power"
     primary_source: "PPAC Indian Basket Crude + FRED Brent + FBIL USD/INR"

@@ -40,28 +40,28 @@
     {
       "indicator_id": "D3_09_IMPORTED_INFLATION",
       "obs_date": "2026-11-30",
-      "official_value": 6.3040,
+      "official_value": 6.304,
       "tolerance": 0.05,
       "source": "World Bank Commodity Pink Sheet Non-Energy Index YoY"
     },
     {
       "indicator_id": "D4_04_GSEC_CURVE_SLOPE",
       "obs_date": "2026-11-30",
-      "official_value": 7.2800,
+      "official_value": 7.28,
       "tolerance": 0.05,
       "source": "India 10Y G-Sec Yield (RBI/OECD)"
     },
     {
       "indicator_id": "D7_06_INDIAN_CRUDE_INR",
       "obs_date": "2026-12-15",
-      "official_value": 7665.5267,
-      "tolerance": 5.0,
-      "source": "FRED Brent Crude * USD/INR"
+      "official_value": 83.33,
+      "tolerance": 0.5,
+      "source": "FRED Brent Crude (USD/bbl)"
     },
     {
       "indicator_id": "D8_03_GLOBAL_RISK_APPETITE",
       "obs_date": "2026-12-18",
-      "official_value": 2.8400,
+      "official_value": 2.84,
       "tolerance": 0.05,
       "source": "FRED DFII10 (US 10Y TIPS Real Yield)"
     },

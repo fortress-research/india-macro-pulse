@@ -122,7 +122,7 @@ def compute_risk_watchlist(latest: dict[str, dict[str, Any]]) -> list[dict[str, 
         ("D3_04_WPI_MFG_VS_CORE_CPI", "WPI Mfg - CPI spread > +150 bps", "gt", 150.0, 100.0),
         ("D4_01_REAL_POLICY_RATE", "Real Policy Rate > +2.0%", "gt", 2.0, 1.5),
         ("D4_06_WACR_TREPS_CORRIDOR", "WACR above Repo by > +25 bps", "gt", 25.0, 10.0),
-        ("D7_06_INDIAN_CRUDE_INR", "Indian Crude in INR > ₹7,500/bbl", "gt", 7500.0, 6500.0),
+        ("D7_06_INDIAN_CRUDE_INR", "Indian Basket Crude > $85/bbl", "gt", 85.0, 75.0),
         ("D8_03_GLOBAL_RISK_APPETITE", "US 10Y TIPS Real Yield > 2.25%", "gt", 2.25, 1.90),
     ]
     watchlist: list[dict[str, Any]] = []
@@ -162,7 +162,7 @@ def compute_12_inflection_monitors(latest: dict[str, dict[str, Any]]) -> list[di
         ("Real Policy Rate Stance", "D4_01_REAL_POLICY_RATE"),
         ("10Y G-Sec Yield Trend", "D4_04_GSEC_CURVE_SLOPE"),
         ("FX-Hedged Carry Spread", "D4_09_FX_HEDGED_CARRY"),
-        ("Indian Basket Crude (INR)", "D7_06_INDIAN_CRUDE_INR"),
+        ("Indian Basket Crude (USD)", "D7_06_INDIAN_CRUDE_INR"),
         ("Global Real Yield (US 10Y TIPS)", "D8_03_GLOBAL_RISK_APPETITE"),
         ("Domestic Institutional Bid (DII)", "D8_04_DAILY_DII_MF_INS"),
     ]

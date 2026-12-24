@@ -72,7 +72,7 @@ UNIT_HINTS: dict[str, tuple[str, int]] = {
     "D6_06_NET_DOMESTIC_GST_STATE": ("inr_cr", 0),
     "D7_03_EXTERNAL_SOLVENCY_COMPOSITE": ("num", 0),
     "D7_05_REER_NEER_CNYINR": ("fx", 2),
-    "D7_06_INDIAN_CRUDE_INR": ("inr_bbl", 0),
+    "D7_06_INDIAN_CRUDE_INR": ("usd_bbl", 2),
     "D8_01_FPI_FLOWS_SECTOR_WT": ("inr_cr", 1),
     "D8_03_GLOBAL_RISK_APPETITE": ("pct", 2),
     "D8_04_DAILY_DII_MF_INS": ("inr_cr", 1),
@@ -107,7 +107,7 @@ LANDING_KPI_SPECS: list[dict[str, Any]] = [
     {"kpi_id": "kpi_03", "label": "Buffet Indicator (Mcap/GDP)", "primary_id": "D9_12_BUFFET_MCAP_GDP", "secondary_id": None},
     {"kpi_id": "kpi_04", "label": "BY − EY Spread", "primary_id": "D9_14_BYEY_SPREAD", "secondary_id": None},
     {"kpi_id": "kpi_05", "label": "FII & DII Flows", "primary_id": "D8_01_FPI_FLOWS_SECTOR_WT", "secondary_id": "D8_04_DAILY_DII_MF_INS"},
-    {"kpi_id": "kpi_06", "label": "Indian Basket Crude (INR)", "primary_id": "D7_06_INDIAN_CRUDE_INR", "secondary_id": None},
+    {"kpi_id": "kpi_06", "label": "Indian Basket Crude (USD)", "primary_id": "D7_06_INDIAN_CRUDE_INR", "secondary_id": None},
     {"kpi_id": "kpi_07", "label": "CPI & WPI", "primary_id": "D3_01_CPI_HEADLINE_CORE", "secondary_id": "D3_04_WPI_MFG_VS_CORE_CPI"},
     {"kpi_id": "kpi_08", "label": "Capacity Util. / PMI", "primary_id": "D1_04_CAP_UTIL_OBICUS_PMI", "secondary_id": None},
     {"kpi_id": "kpi_09", "label": "IIP (Use-Based)", "primary_id": "D1_03_IIP_USE_BASED", "secondary_id": None},
@@ -120,7 +120,7 @@ TICKER_SPECS: list[tuple[str, str]] = [
     ("Headline CPI", "D3_01_CPI_HEADLINE_CORE"),
     ("10Y G-Sec Yield", "D4_04_GSEC_CURVE_SLOPE"),
     ("CNY / INR FX", "D7_05_REER_NEER_CNYINR"),
-    ("Indian Crude (INR)", "D7_06_INDIAN_CRUDE_INR"),
+    ("Indian Crude (USD)", "D7_06_INDIAN_CRUDE_INR"),
     ("Durable Liquidity", "D4_02_DURABLE_LIQUIDITY_NDTL"),
 ]
 
@@ -296,6 +296,8 @@ def _format_value(ind_id: str, val: float | None) -> str:
         return f"{val:+.{dec}f} bps"
     if unit_type == "x":
         return f"{val:.{dec}f}x"
+    if unit_type == "usd_bbl":
+        return f"${val:,.{dec}f}/bbl"
     if unit_type == "inr_bbl":
         return f"₹{val:,.{dec}f}/bbl"
     if unit_type == "inr_cr":
@@ -325,6 +327,8 @@ def _format_delta(ind_id: str, delta: float | None) -> str:
         return f"{sign}{delta:.{dec}f} bps"
     if unit_type == "x":
         return f"{sign}{delta:.{dec}f}x"
+    if unit_type == "usd_bbl":
+        return f"{'-' if delta < 0 else ('+' if delta > 0 else '')}${abs(delta):,.{dec}f}"
     if unit_type == "inr_bbl":
         return f"{sign}₹{delta:,.0f}"
     if unit_type == "inr_cr":

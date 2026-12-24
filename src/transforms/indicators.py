@@ -118,7 +118,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D7_03_EXTERNAL_SOLVENCY_COMPOSITE": IndicatorSpec("level", "RBI_CAD_USD_MN"),
     "D7_04_WEEKLY_FX_RESERVES": IndicatorSpec("level", "RBI_FX_RESERVES_USD_BN"),
     "D7_05_REER_NEER_CNYINR": IndicatorSpec("ratio", "FRED_DEXINUS", "FRED_DEXCHUS"),
-    "D7_06_INDIAN_CRUDE_INR": IndicatorSpec("product", "FRED_DCOILBRENTEU", "FRED_DEXINUS"),
+    "D7_06_INDIAN_CRUDE_INR": IndicatorSpec("level", "FRED_DCOILBRENTEU"),
     "D7_07_FDI_GROSS_NET_OUTWARD": IndicatorSpec("level", "DPIIT_FDI_GROSS_INFLOWS_USD_MN"),
     "D7_08_CHINA_DUMPING_DGTR": IndicatorSpec("level", "DGTR_ACTIVE_CASES_CHINA"),
     "D7_09_ECB_SHORT_TERM_DEBT": IndicatorSpec("level", "RBI_ECB_REGISTRATIONS_USD_MN"),

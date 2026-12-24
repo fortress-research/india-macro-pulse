@@ -1341,7 +1341,7 @@
       const defaults = [
         { indId: 'D5_01_SCB_CREDIT_DEPOSIT_CD', label: 'SCB Credit / Deposit Ratio', op: '>', trig: 80.0, owner: 'A. Kulkarni' },
         { indId: 'D3_01_CPI_HEADLINE_CORE', label: 'Headline CPI (%)', op: '>', trig: 5.5, owner: 'Macro Desk' },
-        { indId: 'D7_06_INDIAN_CRUDE_INR', label: 'Indian Crude (INR/bbl)', op: '>', trig: 7500.0, owner: 'S. Nair' },
+        { indId: 'D7_06_INDIAN_CRUDE_INR', label: 'Indian Crude (USD/bbl)', op: '>', trig: 85.0, owner: 'S. Nair' },
         { indId: 'D8_03_GLOBAL_RISK_APPETITE', label: 'US 10Y TIPS Real Yield (%)', op: '>', trig: 2.25, owner: 'V. Shah' }
       ];
       ALERTS = defaults.map(d => {
@@ -1627,8 +1627,8 @@
         Plotly.react('chart-cotd', [{
           x: crude.dates, y: crude.values, mode: crude.dates.length === 1 ? 'markers' : 'lines',
           fill: 'tozeroy', fillcolor: c.blueSoft, line: { color: c.blue, width: 2.2 }
-        }], baseLayout({ margin: { l: 54, r: 20, t: 10, b: 32 }, yaxis: { title: 'Indian Crude (₹/bbl)', gridcolor: c.grid } }), { responsive: true, displayModeBar: false });
-        setTableData('cotd', ['Date', 'Indian Crude (INR/bbl)'], crude.dates.slice(-24).map((d, i) => [d, crude.values.slice(-24)[i]]));
+        }], baseLayout({ margin: { l: 54, r: 20, t: 10, b: 32 }, yaxis: { title: 'Indian Crude ($/bbl)', gridcolor: c.grid } }), { responsive: true, displayModeBar: false });
+        setTableData('cotd', ['Date', 'Indian Crude (USD/bbl)'], crude.dates.slice(-24).map((d, i) => [d, crude.values.slice(-24)[i]]));
         document.getElementById('foot-cotd').innerHTML = `FRED / RBI · Crude ${fmtAgeBadge(crude.obs_date, crude.data_age_days, crude.is_stale)} · Author: ${esc(cotd.author || 'Research Desk')}`;
       } else {
         renderNoDataBox('chart-cotd', null);
