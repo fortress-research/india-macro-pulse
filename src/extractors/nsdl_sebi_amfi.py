@@ -122,12 +122,22 @@ def _extract_nsdl_fpi(session: Any) -> ExtractorBundle:
         elif "debt" in joined and "total" in joined and nums and not any(r["series_id"] == "NSDL_FPI_DEBT_NET_CR" for r in records):
             records.append({"series_id": "NSDL_FPI_DEBT_NET_CR", "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
 
-    if not records:
-        # Fallback: capture total daily FPI derivative open interest from Table 2 if equity total label changed
-        if len(tables) >= 2 and not tables[1].empty:
-            nums = [_parse_float(x) for x in tables[1].iloc[-1] if _parse_float(x) is not None]
-            if nums:
-                records.append({"series_id": "NSDL_FPI_DERIV_OI_CR", "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+    # Always capture total daily FPI derivative open interest (Rs Cr) from Table 2
+    if len(tables) >= 2 and not tables[1].empty:
+        total_oi_cr = 0.0
+        for _, row in tables[1].iterrows():
+            nums = [_parse_float(x) for x in row if _parse_float(x) is not None]
+            if len(nums) >= 6:
+                total_oi_cr += nums[-1]
+        if total_oi_cr > 0:
+            records.append(
+                {
+                    "series_id": "NSDL_FPI_DERIV_OI_CR",
+                    "obs_date": obs_date,
+                    "value": round(total_oi_cr, 2),
+                    "base_year": "NA",
+                }
+            )
 
     if not records:
         raise ValueError("NSDL Daily FPI page parsed zero equity/debt/derivative observations")

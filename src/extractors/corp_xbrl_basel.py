@@ -33,6 +33,7 @@ from src.extractors.base import ExtractorBundle, ObservationRecord, build_sessio
 logger = logging.getLogger(__name__)
 
 NSE_CORP_RESULTS_URL = "https://www.nseindia.com/api/corporates-financial-results"
+NSE_SHAREHOLDING_URL = "https://www.nseindia.com/api/corporate-share-holdings-master"
 
 # Default Nifty 50 constituent universe (cleanly extensible to Nifty 500 via `symbols` parameter)
 NIFTY_50_SYMBOLS: tuple[str, ...] = (
@@ -275,7 +276,7 @@ def extract(
 
     raw_bytes = json.dumps({"universe_size": len(target_symbols), "filings": raw_summary}, ensure_ascii=False).encode("utf-8")
     logger.info("corp_xbrl_basel parsed %d XBRL filings -> %d quarterly aggregate rows", len(raw_summary), len(records))
-    return [
+    bundles: list[ExtractorBundle] = [
         {
             "filename": f"nse_xbrl_universe_{dt.date.today().isoformat()}.json",
             "raw_bytes": raw_bytes,
@@ -284,3 +285,150 @@ def extract(
             "source_url": NSE_CORP_RESULTS_URL,
         }
     ]
+
+    # Sub-feed 2: Annual XBRL Cash Flow & Balance Sheet -> Core CFO/EBITDA (D9_03) & CWIP/PAT (D9_05)
+    core_symbols = [s for s in target_symbols if s not in BFSI_SYMBOLS and s not in OMC_ENERGY_SYMBOLS][:8]
+    ann_years = 5 if mode == "backfill" else 1
+    ann_session = build_session({"Referer": "https://www.nseindia.com/"})
+    try:
+        try:
+            ann_session.get("https://www.nseindia.com/", timeout=15)
+        except Exception:
+            pass
+
+        ann_agg: dict[dt.date, dict[str, float]] = {}
+        ann_raw: list[dict[str, Any]] = []
+        for sym in core_symbols:
+            try:
+                r_ann = fetch_with_retry(
+                    NSE_CORP_RESULTS_URL,
+                    params={"index": "equities", "symbol": sym, "period": "Annual"},
+                    session=ann_session,
+                    timeout=25,
+                )
+                filings = r_ann.json()
+                if not isinstance(filings, list):
+                    continue
+                cons = [f for f in filings if str(f.get("consolidated", "")).lower() == "consolidated" and f.get("xbrl")]
+                pool = cons if cons else [f for f in filings if f.get("xbrl")]
+                seen_ann: set[dt.date] = set()
+                picked: list[tuple[dt.date, str]] = []
+                for f in pool:
+                    d = _parse_nse_date(str(f.get("toDate") or ""))
+                    u = str(f.get("xbrl") or "").strip()
+                    if d and u and d not in seen_ann:
+                        seen_ann.add(d)
+                        picked.append((d, u))
+                    if len(picked) >= ann_years:
+                        break
+                for obs_date, xbrl_url in picked:
+                    try:
+                        xr = fetch_with_retry(xbrl_url, session=ann_session, timeout=25)
+                        m = parse_indas_xbrl_xml(xr.content)
+                    except Exception:
+                        continue
+                    if not m:
+                        continue
+                    ann_raw.append({"symbol": sym, "toDate": obs_date.isoformat(), "metrics": m})
+                    bkt = ann_agg.setdefault(obs_date, {"cfo": 0.0, "ebitda": 0.0, "cwip": 0.0, "pat": 0.0})
+                    bkt["cfo"] += m.get("cfo", 0.0)
+                    bkt["ebitda"] += m.get("ebitda_proxy", 0.0)
+                    bkt["cwip"] += m.get("cwip", 0.0)
+                    bkt["pat"] += m.get("pat", 0.0)
+                    time.sleep(0.15)
+            except Exception as exc:
+                logger.warning("Annual XBRL skipped for %s: %s", sym, exc)
+
+        ann_records: list[ObservationRecord] = []
+        for obs_date, vals in sorted(ann_agg.items()):
+            if vals["cfo"] != 0 and vals["ebitda"] > 0:
+                ann_records.append(
+                    {
+                        "series_id": "XBRL_CORE_CFO_EBITDA",
+                        "obs_date": obs_date,
+                        "value": round((vals["cfo"] / vals["ebitda"]) * 100.0, 2),
+                        "base_year": "NA",
+                    }
+                )
+            if vals["cwip"] > 0 and vals["pat"] > 0:
+                ann_records.append(
+                    {
+                        "series_id": "XBRL_CWIP_PAT_RATIO",
+                        "obs_date": obs_date,
+                        "value": round((vals["cwip"] / vals["pat"]) * 100.0, 2),
+                        "base_year": "NA",
+                    }
+                )
+        if ann_records:
+            bundles.append(
+                {
+                    "filename": f"nse_xbrl_annual_cfo_cwip_{dt.date.today().isoformat()}.json",
+                    "raw_bytes": json.dumps(ann_raw, ensure_ascii=False).encode("utf-8"),
+                    "native_freq": "A",
+                    "records": ann_records,
+                    "source_url": NSE_CORP_RESULTS_URL,
+                }
+            )
+            logger.info("corp_xbrl_basel Annual CFO/CWIP -> %d rows", len(ann_records))
+
+        # Sub-feed 3: Quarterly Shareholding Pattern -> Average Nifty Promoter Holding % (D9_08)
+        sh_quarters = 12 if mode == "backfill" else 1
+        prom_by_date: dict[dt.date, list[float]] = {}
+        sh_raw: list[dict[str, Any]] = []
+        for sym in target_symbols[:10]:
+            try:
+                r_sh = fetch_with_retry(
+                    NSE_SHAREHOLDING_URL,
+                    params={"index": "equities", "symbol": sym},
+                    session=ann_session,
+                    timeout=25,
+                )
+                rows_sh = r_sh.json()
+                if not isinstance(rows_sh, list):
+                    continue
+                seen_sh: set[dt.date] = set()
+                count_sym = 0
+                for item in rows_sh:
+                    d = _parse_nse_date(str(item.get("date") or ""))
+                    if not d or d in seen_sh:
+                        continue
+                    try:
+                        pr = float(str(item.get("pr_and_prgrp") or "").replace(",", "").strip())
+                    except ValueError:
+                        continue
+                    seen_sh.add(d)
+                    prom_by_date.setdefault(d, []).append(pr)
+                    sh_raw.append({"symbol": sym, "date": d.isoformat(), "promoter_pct": pr})
+                    count_sym += 1
+                    if count_sym >= sh_quarters:
+                        break
+                time.sleep(0.15)
+            except Exception as exc:
+                logger.warning("Shareholding pattern skipped for %s: %s", sym, exc)
+
+        sh_records: list[ObservationRecord] = []
+        for obs_date, vals_list in sorted(prom_by_date.items()):
+            if vals_list:
+                sh_records.append(
+                    {
+                        "series_id": "XBRL_PROMOTER_PLEDGE_PCT",
+                        "obs_date": obs_date,
+                        "value": round(sum(vals_list) / len(vals_list), 2),
+                        "base_year": "NA",
+                    }
+                )
+        if sh_records:
+            bundles.append(
+                {
+                    "filename": f"nse_shareholding_promoter_{dt.date.today().isoformat()}.json",
+                    "raw_bytes": json.dumps(sh_raw, ensure_ascii=False).encode("utf-8"),
+                    "native_freq": "Q",
+                    "records": sh_records,
+                    "source_url": NSE_SHAREHOLDING_URL,
+                }
+            )
+            logger.info("corp_xbrl_basel Shareholding Promoter %% -> %d quarterly rows", len(sh_records))
+    finally:
+        ann_session.close()
+
+    return bundles

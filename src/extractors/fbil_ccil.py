@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 RBI_HOME_URL = "https://www.rbi.org.in/home.aspx"
 RBI_MMO_URL = "https://www.rbi.org.in/Scripts/BS_ViewMMO.aspx"
 FRED_INDIA_10Y_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=INDIRLTLT01STM"
+FRED_INDIA_3M_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=INDIR3TIB01STM"
 
 
 def _parse_long_date(text: str) -> dt.date | None:
@@ -236,14 +237,52 @@ def _extract_india_10y_history() -> ExtractorBundle:
         sess.close()
 
 
+def _extract_india_3m_tbill_history() -> ExtractorBundle:
+    """Fetch full monthly India 3-Month / 91-Day T-Bill & Interbank rate history (OECD/RBI via FRED)."""
+    sess = build_session({"User-Agent": "IndiaMacroPulse/0.1 (Python requests)"})
+    try:
+        resp = fetch_with_retry(FRED_INDIA_3M_URL, session=sess, timeout=40)
+        records: list[ObservationRecord] = []
+        for ln in resp.text.splitlines()[1:]:
+            parts = ln.split(",")
+            if len(parts) < 2 or not parts[1].strip() or parts[1].strip() == ".":
+                continue
+            try:
+                d = dt.date.fromisoformat(parts[0].strip())
+                obs_date = _month_end(d.year, d.month)
+                val = float(parts[1].strip())
+            except ValueError:
+                continue
+            records.append(
+                {
+                    "series_id": "FBIL_TBILL_91D",
+                    "obs_date": obs_date,
+                    "value": val,
+                    "base_year": "NA",
+                }
+            )
+        if not records:
+            raise ValueError("India 3M T-Bill historical feed returned zero observations")
+        return {
+            "filename": "india_tbill_91d_monthly.csv",
+            "raw_bytes": resp.content,
+            "native_freq": "M",
+            "records": records,
+            "source_url": FRED_INDIA_3M_URL,
+        }
+    finally:
+        sess.close()
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Fetch daily FBIL/RBI rates & yields, CCIL/RBI WACR & TREPS, and historical India 10Y G-Sec."""
+    """Fetch daily FBIL/RBI rates & yields, CCIL/RBI WACR & TREPS, and historical India 10Y G-Sec & 91D T-Bill."""
     session = build_session()
     try:
         bundles = [
             _extract_rbi_fbil_home(session),
             _extract_ccil_rbi_mmo(session),
             _extract_india_10y_history(),
+            _extract_india_3m_tbill_history(),
         ]
         for b in bundles:
             logger.info("FBIL/CCIL %s -> %d rows", b["filename"], len(b["records"]))

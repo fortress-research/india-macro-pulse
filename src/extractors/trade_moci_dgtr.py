@@ -18,11 +18,13 @@ import datetime as dt
 import io
 import logging
 import re
+import time
 from typing import Any
 
 import openpyxl
 import pandas as pd
 import urllib3
+from lxml import html as lhtml
 
 from src.extractors.base import (
     ExtractorBundle,
@@ -103,40 +105,53 @@ def parse_tradestat_hs_html(html: str, *, obs_date: dt.date | None = None) -> li
     return records
 
 
-def _extract_tradestat(session: Any) -> ExtractorBundle:
+def _extract_tradestat(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
     get_resp = fetch_with_retry(TRADESTAT_URL, session=session, timeout=25)
     m_tok = re.search(r'name="_token"\s+value="([^"]+)"', get_resp.text)
     if not m_tok:
         raise ValueError("MoCI TradeStat form missing CSRF _token")
 
-    years = re.findall(r'<option[^>]*value="(20\d{2})"[^>]*>\s*20\d{2}-20\d{2}', get_resp.text)
-    latest_yr = years[0] if years else str(dt.date.today().year - 1)
+    years = list(dict.fromkeys(re.findall(r'<option[^>]*value="(20\d{2})"[^>]*>\s*20\d{2}-20\d{2}', get_resp.text)))
+    target_years = years[:5] if mode == "backfill" and years else ([years[0]] if years else [str(dt.date.today().year - 1)])
 
-    form_data = {
-        "_token": m_tok.group(1),
-        "Eidb_YearCwi": latest_yr,
-        "commodityType": "all",
-        "Eidb_ComLevelCwi": "2",
-        "Eidb_hscodeCwi": "",
-        "Eidb_ReportCwi": "2",  # US $ Million
-    }
-    post_resp = session.post(TRADESTAT_URL, data=form_data, timeout=40)
-    post_resp.raise_for_status()
-
-    obs_date = (
-        dt.date(int(latest_yr) + 1, 3, 31)
-        if dt.date.today() >= dt.date(int(latest_yr) + 1, 3, 31)
-        else dt.date.today().replace(day=1) - dt.timedelta(days=1)
-    )
-    records = parse_tradestat_hs_html(post_resp.text, obs_date=obs_date)
-    logger.info("MoCI TradeStat HS 84/85 (FY %s) -> %d rows", latest_yr, len(records))
-    return {
-        "filename": f"moci_tradestat_hs84_85_{latest_yr}.html",
-        "raw_bytes": post_resp.content,
-        "native_freq": "M",
-        "records": records,
-        "source_url": TRADESTAT_URL,
-    }
+    bundles: list[ExtractorBundle] = []
+    token = m_tok.group(1)
+    for yr in target_years:
+        form_data = {
+            "_token": token,
+            "Eidb_YearCwi": yr,
+            "commodityType": "all",
+            "Eidb_ComLevelCwi": "2",
+            "Eidb_hscodeCwi": "",
+            "Eidb_ReportCwi": "2",  # US $ Million
+        }
+        try:
+            post_resp = session.post(TRADESTAT_URL, data=form_data, timeout=40)
+            post_resp.raise_for_status()
+            m_next = re.search(r'name="_token"\s+value="([^"]+)"', post_resp.text)
+            if m_next:
+                token = m_next.group(1)
+            obs_date = (
+                dt.date(int(yr) + 1, 3, 31)
+                if dt.date.today() >= dt.date(int(yr) + 1, 3, 31)
+                else dt.date.today().replace(day=1) - dt.timedelta(days=1)
+            )
+            records = parse_tradestat_hs_html(post_resp.text, obs_date=obs_date)
+            logger.info("MoCI TradeStat HS 84/85 (FY %s) -> %d rows", yr, len(records))
+            bundles.append(
+                {
+                    "filename": f"moci_tradestat_hs84_85_{yr}.html",
+                    "raw_bytes": post_resp.content,
+                    "native_freq": "M",
+                    "records": records,
+                    "source_url": TRADESTAT_URL,
+                }
+            )
+        except Exception as exc:
+            logger.warning("Skipping TradeStat FY %s: %s", yr, exc)
+    if not bundles:
+        raise ValueError("MoCI TradeStat returned zero parseable FY tables")
+    return bundles
 
 
 def _find_rbi_bulletin_xlsx(bulletin_html: str, table_prefix: str) -> str:
@@ -288,8 +303,24 @@ def _extract_dgtr_pipeline(session: Any) -> ExtractorBundle:
     }
 
 
+def _fetch_rbi_bulletin_month_html(session: Any, base_html: str, year: int, month: int) -> str:
+    doc = lhtml.fromstring(base_html)
+    form_data: dict[str, str] = {}
+    for inp in doc.xpath("//input[@name]"):
+        form_data[inp.get("name")] = inp.get("value", "")
+    for sel in doc.xpath("//select[@name]"):
+        form_data[sel.get("name")] = "0"
+    form_data["hdnYear"] = str(year)
+    form_data["hdnMonth"] = str(month)
+    form_data["__EVENTTARGET"] = ""
+    form_data["__EVENTARGUMENT"] = ""
+    resp = session.post(RBI_BULLETIN_URL, data=form_data, timeout=30)
+    resp.raise_for_status()
+    return resp.text
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Run MoCI TradeStat, RBI Bulletin T32 (Trade) & T35 (FDI), and DGTR extractors."""
+    """Run MoCI TradeStat (5-FY backfill), RBI Bulletin T32 (Trade) & T35 (FDI, 18M archive), and DGTR extractors."""
     session = build_session()
     session.verify = False
     bundles: list[ExtractorBundle] = []
@@ -303,17 +334,41 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
             errors.append(f"RBI Bulletin Index: {exc}")
 
         tasks = [
-            ("MoCI TradeStat", lambda: _extract_tradestat(session)),
-            ("RBI Bulletin T32 Foreign Trade", lambda: _extract_rbi_trade_t32(session, bulletin_html)),
-            ("RBI Bulletin T35 FDI", lambda: _extract_rbi_fdi_t35(session, bulletin_html)),
-            ("DGTR Duty Pipeline", lambda: _extract_dgtr_pipeline(session)),
+            ("MoCI TradeStat", lambda: _extract_tradestat(session, mode=mode)),
+            ("RBI Bulletin T32 Foreign Trade", lambda: [_extract_rbi_trade_t32(session, bulletin_html)]),
+            ("RBI Bulletin T35 FDI", lambda: [_extract_rbi_fdi_t35(session, bulletin_html)]),
+            ("DGTR Duty Pipeline", lambda: [_extract_dgtr_pipeline(session)]),
         ]
         for name, fn in tasks:
             try:
-                bundles.append(fn())
+                bundles.extend(fn())
             except Exception as exc:
                 logger.error("trade_moci_dgtr sub-feed FAILED [%s]: %s", name, exc)
                 errors.append(f"{name}: {exc}")
+
+        if mode == "backfill" and bulletin_html:
+            seen_urls: set[str] = set()
+            today = dt.date.today()
+            yr, mo = today.year, today.month
+            for _ in range(18):
+                mo -= 1
+                if mo == 0:
+                    mo = 12
+                    yr -= 1
+                try:
+                    time.sleep(0.2)
+                    hist_html = _fetch_rbi_bulletin_month_html(session, bulletin_html, yr, mo)
+                    for tbl, fn in (("32", _extract_rbi_trade_t32), ("35", _extract_rbi_fdi_t35)):
+                        try:
+                            u = _find_rbi_bulletin_xlsx(hist_html, tbl)
+                            if u in seen_urls:
+                                continue
+                            seen_urls.add(u)
+                            bundles.append(fn(session, hist_html))
+                        except Exception:
+                            pass
+                except Exception as exc:
+                    logger.debug("RBI Bulletin trade/FDI archive %04d-%02d skipped: %s", yr, mo, exc)
     finally:
         session.close()
 

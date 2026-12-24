@@ -38,6 +38,15 @@ RBI_OBICUS_INDEX_URL = (
     "https://www.rbi.org.in/Scripts/QuarterlyPublications.aspx"
     "?head=Quarterly%20Order%20Books,%20Inventories%20and%20Capacity%20Utilisation%20Survey"
 )
+RBI_UCCS_INDEX_URL = (
+    "https://www.rbi.org.in/Scripts/BimonthlyPublications.aspx"
+    "?head=Urban%20Consumer%20Confidence%20Survey%20-%20Bi-monthly"
+)
+RBI_SPF_INDEX_URL = (
+    "https://www.rbi.org.in/Scripts/BimonthlyPublications.aspx"
+    "?head=Survey%20of%20Professional%20Forecasters%20-%20Bi-monthly"
+)
+RBI_ECB_INDEX_URL = "https://www.rbi.org.in/Scripts/ECBView.aspx"
 FRED_INDIA_POLICY_RATE_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=IRSTCI01INM156N"
 
 
@@ -719,6 +728,242 @@ def _extract_bulletin_issue(
     return issue_bundles, issue_errors
 
 
+def _parse_rbi_uccs_html(html_text: str) -> list[ObservationRecord]:
+    """Parse RBI Urban Consumer Confidence Survey (UCCS) HTML Tables 1, 2, 3, 5, 6 into official CSI & FEI."""
+    # Extract the 5 core index component tables (General Econ, Employment, Price Level, Income, Spending)
+    # Each round row: "Nov-25 37.2 23.1 39.7 -2.5 58.5 15.8 25.7 32.9" -> col[4]=Current Net, col[8]=Future Net
+    plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html_text.replace("&nbsp;", " ")))
+    section_headers = [
+        r"Table\s+1:\s*Perceptions\s+and\s+Expectations\s+on\s+the\s+General\s+Economic",
+        r"Table\s+2:\s*Perceptions\s+and\s+Expectations\s+on\s+Employment",
+        r"Table\s+3:\s*Perceptions\s+and\s+Expectations\s+on\s+Price\s+Level",
+        r"Table\s+5:\s*Perceptions\s+and\s+Expectations\s+on\s+Income",
+        r"Table\s+6:\s*Perceptions\s+and\s+Expectations\s+on\s+Spending",
+    ]
+    row_re = re.compile(
+        r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2})\s+"
+        r"(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+"
+        r"(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)"
+    )
+
+    cur_by_date: dict[dt.date, list[float]] = {}
+    fut_by_date: dict[dt.date, list[float]] = {}
+
+    for pat in section_headers:
+        m_sec = re.search(pat, plain, re.I)
+        if not m_sec:
+            continue
+        chunk = plain[m_sec.start() : m_sec.start() + 2500]
+        # Stop before next Table header
+        next_tbl = re.search(r"Table\s+\d+:", chunk[20:], re.I)
+        if next_tbl:
+            chunk = chunk[: 20 + next_tbl.start()]
+        for m in row_re.finditer(chunk):
+            try:
+                d = dt.datetime.strptime(f"{m.group(1)} 20{m.group(2)}", "%b %Y").date()
+                obs_date = _month_end(d.year, d.month)
+            except ValueError:
+                continue
+            cur_net = float(m.group(6))
+            fut_net = float(m.group(10))
+            cur_by_date.setdefault(obs_date, []).append(cur_net)
+            fut_by_date.setdefault(obs_date, []).append(fut_net)
+
+    records: list[ObservationRecord] = []
+    for obs_date in sorted(fut_by_date.keys()):
+        if len(fut_by_date[obs_date]) >= 4:
+            fei = round(100.0 + sum(fut_by_date[obs_date]) / len(fut_by_date[obs_date]), 2)
+            records.append({"series_id": "RBI_UCCS_FEI", "obs_date": obs_date, "value": fei, "base_year": "NA"})
+        if obs_date in cur_by_date and len(cur_by_date[obs_date]) >= 4:
+            csi = round(100.0 + sum(cur_by_date[obs_date]) / len(cur_by_date[obs_date]), 2)
+            records.append({"series_id": "RBI_UCCS_CSI", "obs_date": obs_date, "value": csi, "base_year": "NA"})
+    return records
+
+
+def _extract_rbi_uccs(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """2-hop RBI Urban Consumer Confidence Survey (UCCS) fetch across bi-monthly releases."""
+    idx_resp = fetch_with_retry(RBI_UCCS_INDEX_URL, session=session, timeout=25)
+    pub_ids = list(dict.fromkeys(re.findall(r"PublicationsView\.aspx\?id=(\d+)", idx_resp.text, re.I)))
+    if not pub_ids:
+        raise ValueError("RBI UCCS index page returned zero PublicationsView links")
+
+    target_ids = pub_ids[:6] if mode == "backfill" else pub_ids[:1]
+    bundles: list[ExtractorBundle] = []
+    for pid in target_ids:
+        pub_url = f"https://www.rbi.org.in/Scripts/PublicationsView.aspx?id={pid}"
+        pub_resp = fetch_with_retry(pub_url, session=session, timeout=25)
+        records = _parse_rbi_uccs_html(pub_resp.text)
+        if records:
+            bundles.append(
+                {
+                    "filename": f"rbi_uccs_{pid}.html",
+                    "raw_bytes": pub_resp.content,
+                    "native_freq": "Bi-M",
+                    "records": records,
+                    "source_url": pub_url,
+                }
+            )
+    if not bundles:
+        raise ValueError("RBI UCCS releases parsed zero FEI/CSI observations")
+    return bundles
+
+
+def _parse_rbi_spf_html(html_text: str) -> list[ObservationRecord]:
+    """Parse RBI Survey of Professional Forecasters (SPF) Annex 4 for 1Y-ahead Median Headline & Core CPI."""
+    plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html_text.replace("&nbsp;", " ")))
+    m_date = re.search(r"Date\s*:\s*([A-Za-z]{3,9}\s+\d{1,2},\s*20\d{2})", plain, re.I)
+    obs_date = dt.date.today().replace(day=1) - dt.timedelta(days=1)
+    if m_date:
+        for fmt in ("%b %d, %Y", "%B %d, %Y"):
+            try:
+                obs_date = dt.datetime.strptime(m_date.group(1), fmt).date()
+                break
+            except ValueError:
+                continue
+
+    m_annex = re.search(r"Annex\s+4:\s*Forecasts\s+of\s+CPI\s+Combined\s+Inflation", plain, re.I)
+    if not m_annex:
+        return []
+    chunk = plain[m_annex.start() : m_annex.start() + 1800]
+    next_a = re.search(r"Annex\s+5:", chunk, re.I)
+    if next_a:
+        chunk = chunk[: next_a.start()]
+
+    # Rows like: "Q2:2027-28 4.9 5.0 6.5 3.8 4.3 4.2 5.1 3.5" (Mean, Median, Max, Min for Headline & Core)
+    q_rows = re.findall(
+        r"Q[1-4]:20\d{2}-\d{2}\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)"
+        r"(?:\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+)\s+(\d+\.\d+))?",
+        chunk,
+    )
+    if not q_rows:
+        return []
+    # Last row in Annex 4 is the 4-quarter-ahead (1Y-ahead) horizon
+    last_q = q_rows[-1]
+    records: list[ObservationRecord] = [
+        {"series_id": "RBI_SPF_1Y_CPI", "obs_date": obs_date, "value": float(last_q[1]), "base_year": "NA"}
+    ]
+    if last_q[5]:
+        records.append(
+            {"series_id": "RBI_SPF_1Y_CORE_CPI", "obs_date": obs_date, "value": float(last_q[5]), "base_year": "NA"}
+        )
+    return records
+
+
+def _extract_rbi_spf(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """2-hop RBI Survey of Professional Forecasters (SPF) fetch across bi-monthly releases."""
+    idx_resp = fetch_with_retry(RBI_SPF_INDEX_URL, session=session, timeout=25)
+    pub_ids = list(dict.fromkeys(re.findall(r"PublicationsView\.aspx\?id=(\d+)", idx_resp.text, re.I)))
+    if not pub_ids:
+        raise ValueError("RBI SPF index page returned zero PublicationsView links")
+
+    target_ids = pub_ids[:6] if mode == "backfill" else pub_ids[:1]
+    bundles: list[ExtractorBundle] = []
+    for pid in target_ids:
+        pub_url = f"https://www.rbi.org.in/Scripts/PublicationsView.aspx?id={pid}"
+        pub_resp = fetch_with_retry(pub_url, session=session, timeout=25)
+        records = _parse_rbi_spf_html(pub_resp.text)
+        if records:
+            bundles.append(
+                {
+                    "filename": f"rbi_spf_{pid}.html",
+                    "raw_bytes": pub_resp.content,
+                    "native_freq": "Bi-M",
+                    "records": records,
+                    "source_url": pub_url,
+                }
+            )
+    if not bundles:
+        raise ValueError("RBI SPF releases parsed zero 1Y CPI forecast observations")
+    return bundles
+
+
+def _extract_rbi_ecb_filings(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """Fetch official monthly RBI ECB/FCCB Registration Excel workbooks from ECBView.aspx."""
+    idx_resp = fetch_with_retry(RBI_ECB_INDEX_URL, session=session, timeout=25)
+    xls_urls = list(
+        dict.fromkeys(
+            re.findall(r"https?://rbidocs\.rbi\.org\.in/rdocs/ECB/DOCs/[^\s\"'<>]+\.xlsx?", idx_resp.text, re.I)
+        )
+    )
+    if not xls_urls:
+        raise ValueError("RBI ECBView.aspx returned zero ECB/FCCB Excel links")
+
+    target_urls = xls_urls[:12] if mode == "backfill" else xls_urls[:1]
+    bundles: list[ExtractorBundle] = []
+    for xls_url in target_urls:
+        try:
+            rx = fetch_with_retry(xls_url, session=session, timeout=30)
+            if rx.content[:2] != b"PK":
+                continue
+            rows = _load_rows(rx.content)
+            # Determine obs_date from header ("for the Month of October 2026") or filename DDMMYYYY
+            header_text = " ".join(str(c) for r in rows[:4] for c in r if c is not None)
+            obs_date: dt.date | None = None
+            m_hdr = re.search(
+                r"\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\b",
+                header_text,
+                re.I,
+            )
+            if m_hdr:
+                d = dt.datetime.strptime(f"{m_hdr.group(1)} {m_hdr.group(2)}", "%B %Y").date()
+                obs_date = _month_end(d.year, d.month)
+            else:
+                m_fn = re.search(r"(\d{2})(\d{2})(20\d{2})", xls_url.split("/")[-1])
+                if m_fn:
+                    pub_d = dt.date(int(m_fn.group(3)), int(m_fn.group(2)), int(m_fn.group(1)))
+                    # Published ~1 month after reporting month
+                    obs_date = pub_d.replace(day=1) - dt.timedelta(days=1)
+            if not obs_date:
+                continue
+
+            usd_col_idx: int | None = None
+            total_usd = 0.0
+            deal_count = 0
+            for row in rows:
+                if usd_col_idx is None:
+                    for idx_c, cell in enumerate(row):
+                        if cell is not None and "equivalent amount in usd" in str(cell).lower():
+                            usd_col_idx = idx_c
+                            break
+                    continue
+                if usd_col_idx < len(row):
+                    v = _parse_float(row[usd_col_idx])
+                    if v is not None and v > 0:
+                        total_usd += v
+                        deal_count += 1
+
+            if total_usd > 0:
+                usd_mn = round(total_usd / 1_000_000.0, 2)
+                bundles.append(
+                    {
+                        "filename": xls_url.split("/")[-1],
+                        "raw_bytes": rx.content,
+                        "native_freq": "M",
+                        "records": [
+                            {
+                                "series_id": "RBI_ECB_REGISTRATIONS_USD_MN",
+                                "obs_date": obs_date,
+                                "value": usd_mn,
+                                "base_year": "NA",
+                            },
+                            {
+                                "series_id": "RBI_ECB_DEALS_COUNT",
+                                "obs_date": obs_date,
+                                "value": float(deal_count),
+                                "base_year": "NA",
+                            },
+                        ],
+                        "source_url": xls_url,
+                    }
+                )
+        except Exception as exc:
+            logger.debug("Skipping RBI ECB Excel %s: %s", xls_url, exc)
+
+    if not bundles:
+        raise ValueError("RBI ECBView.aspx parsed zero monthly ECB/FCCB workbooks")
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Extract all core RBI Monthly Bulletin Excel workbooks (4A, 6, 11, 15, 19C, 20, 22, 29, 33, 37, 40) + OBICUS + Policy Rate."""
     session = build_session()
@@ -751,13 +996,16 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
                     logger.warning("RBI Bulletin archive %04d-%02d skipped: %s", yr, mo, exc)
 
         for name, fn in [
-            ("RBI OBICUS Capacity Utilisation", lambda: _extract_rbi_obicus(session)),
-            ("RBI Policy Rate History (OECD/FRED)", _extract_india_policy_rate_history),
+            ("RBI OBICUS Capacity Utilisation", lambda: [_extract_rbi_obicus(session)]),
+            ("RBI UCCS Consumer Confidence", lambda: _extract_rbi_uccs(session, mode=mode)),
+            ("RBI SPF 1Y CPI Forecast", lambda: _extract_rbi_spf(session, mode=mode)),
+            ("RBI Monthly ECB/FCCB Filings", lambda: _extract_rbi_ecb_filings(session, mode=mode)),
+            ("RBI Policy Rate History (OECD/FRED)", lambda: [_extract_india_policy_rate_history()]),
         ]:
             try:
-                b = fn()
-                bundles.append(b)
-                logger.info("%s -> %d rows", name, len(b["records"]))
+                bs = fn()
+                bundles.extend(bs)
+                logger.info("%s -> %d rows", name, sum(len(x["records"]) for x in bs))
             except Exception as exc:
                 logger.error("rbi_dbie sub-feed FAILED [%s]: %s", name, exc)
                 errors.append(f"{name}: {exc}")
