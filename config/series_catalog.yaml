@@ -1482,16 +1482,16 @@ indicators:
   - indicator_id: "D9_13_NIFTY_FWD_PE_1Y"
     excel_row: 94
     domain: "9. Corporate Fundamentals & Valuation"
-    name: "Nifty Forward PE (1 Year)"
-    construction_logic: "Computed directly from primary source ratio/spread"
-    extractor_module: "manual_intake"
-    primary_source: "Consensus 1Y Forward EPS (Lead-approved monthly drop / license pitch)"
-    source_format: "CSV (Manual)"
-    native_freq: "M"
-    release_schedule: "Monthly (1st working day) — requires Lead sign-off"
-    expected_lag_days: 35
-    difficulty_rating: "Medium"
-    compliance_status: "MANUAL_UPLOAD_NEEDS_LEAD_APPROVAL"
+    name: "Nifty Forward PE (1Y · RBI-SPF Implied)"
+    construction_logic: "Trailing Nifty 50 P/E divided by (1 + 7.0% Real GDP + RBI SPF 1Y CPI forecast)"
+    extractor_module: "nse_connector"
+    primary_source: "NSE Nifty 50 Trailing P/E + RBI Survey of Professional Forecasters (1Y CPI)"
+    source_format: "CSV/HTML"
+    native_freq: "D"
+    release_schedule: "Daily EOD (Nifty P/E) + Bi-Monthly (RBI SPF)"
+    expected_lag_days: 5
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY_PROXY"
     base_year_sensitive: false
     is_landing_3_per_domain: false
     is_landing_top_kpi: true

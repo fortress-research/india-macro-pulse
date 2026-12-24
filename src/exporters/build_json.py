@@ -1357,6 +1357,7 @@ def _build_domain_indexes_payload(
                     "data_age_days": s["data_age_days"],
                     "is_stale": s["is_stale"],
                     "primary_source": s["primary_source"],
+                    "source_url": _resolve_source_url(ind_id, s["extractor_module"]),
                     "native_freq": s["native_freq"],
                     "extractor_module": s["extractor_module"],
                     "pipeline_status": s["pipeline_status"],
@@ -1380,6 +1381,65 @@ def _build_domain_indexes_payload(
         "catalog": domain_catalog,
         "scores": domains_scores,
     }
+
+
+MODULE_SOURCE_URLS: dict[str, str] = {
+    "mospi_api": "https://esankhyiki.mospi.gov.in/",
+    "eai_labour": "https://eaindustry.nic.in/",
+    "rbi_dbie": "https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx",
+    "fbil_ccil": "https://www.rbi.org.in/home.aspx",
+    "fiscal_cga_gst": "https://cga.nic.in/MonthlyReport/Published/10/2026-2027.aspx",
+    "nse_connector": "https://www.nseindia.com/",
+    "nsdl_sebi_amfi": "https://www.fpi.nsdl.co.in/web/Reports/Latest.aspx",
+    "global_fred_wb": "https://fred.stlouisfed.org/",
+    "energy_power": "https://ppac.gov.in/consumption/sales-of-petroleum-products",
+    "mobility_payments": "https://www.rbi.org.in/Scripts/PSIUserView.aspx",
+    "agri_food_rural": "https://fcainfoweb.nic.in/reports/Report_Menu_web.aspx",
+    "trade_moci_dgtr": "https://tradestat.commerce.gov.in/eidb/commodity_wise_import",
+    "infra_rera_cra": "https://parivesh.nic.in/",
+    "corp_xbrl_basel": "https://www.nseindia.com/companies-listing/corporate-filings-financial-results",
+    "manual_intake": "data/manual_uploads/APPROVAL_LOG.md",
+}
+
+INDICATOR_SOURCE_URLS: dict[str, str] = {
+    "D1_04_CAP_UTIL_OBICUS_PMI": "https://www.rbi.org.in/Scripts/QuarterlyPublications.aspx?head=Quarterly%20Order%20Books,%20Inventories%20and%20Capacity%20Utilisation%20Survey",
+    "D1_05_PARIVESH_ORDER_WINS": "https://parivesh.nic.in/",
+    "D1_06_PEAK_POWER_DEMAND": "https://grid-india.in/en/reports/daily-psp-report",
+    "D1_10_FORMAL_HIRING": "https://www.epfindia.gov.in/site_en/Estimate_of_Payroll.php",
+    "D2_01_VAHAN_RETAIL_AUTO": "https://ppac.gov.in/consumption/sales-of-petroleum-products",
+    "D2_02_RURAL_WAGES_MGNREGA": "https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx",
+    "D2_03_RESERVOIR_RAIN_SOWING": "https://cwc.gov.in/",
+    "D2_05_URBAN_SENTIMENT_UCCS": "https://www.rbi.org.in/Scripts/BimonthlyPublications.aspx?head=Urban%20Consumer%20Confidence%20Survey%20-%20Bi-monthly",
+    "D2_07_DISCRETIONARY_SERVICES": "https://www.dgca.gov.in/",
+    "D2_10_GOLD_LOANS_VS_PRICE": "https://www.worldbank.org/en/research/commodity-markets",
+    "D3_02_DAILY_FOOD_RETAIL": "https://fcainfoweb.nic.in/reports/Report_Menu_web.aspx",
+    "D3_03_MANDI_ARRIVALS_PRICES": "https://agmarknet.gov.in/",
+    "D3_05_SPF_1Y_CPI_FORECAST": "https://www.rbi.org.in/Scripts/BimonthlyPublications.aspx?head=Survey%20of%20Professional%20Forecasters%20-%20Bi-monthly",
+    "D3_06_ADMIN_ENERGY_PASSTHROUGH": "https://iocl.com/petrol-diesel-price",
+    "D3_09_IMPORTED_INFLATION": "https://www.worldbank.org/en/research/commodity-markets",
+    "D3_10_FCI_FOODGRAIN_STOCKS": "https://fci.gov.in/",
+    "D4_04_GSEC_CURVE_SLOPE": "https://fred.stlouisfed.org/series/INDIRLTLT01STM",
+    "D4_05_CP_CD_TBILL_SPREAD": "https://fred.stlouisfed.org/series/INDIR3TIB01STM",
+    "D4_06_WACR_TREPS_CORRIDOR": "https://www.rbi.org.in/Scripts/BS_ViewMMO.aspx",
+    "D5_06_RATING_ACTIONS_INC": "https://www.crisilratings.com/en/home/our-business/ratings/rating-rationale.html",
+    "D6_06_NET_DOMESTIC_GST_STATE": "https://www.gst.gov.in/newsandupdates",
+    "D6_09_SDL_GSEC_SPREAD": "https://www.fbil.org.in/",
+    "D6_10_DISCOM_PRAAPTI_ACS_ARR": "https://praapti.in/",
+    "D7_05_REER_NEER_CNYINR": "https://fred.stlouisfed.org/series/DEXINUS",
+    "D7_06_INDIAN_CRUDE_INR": "https://fred.stlouisfed.org/series/DCOILBRENTEU",
+    "D7_08_CHINA_DUMPING_DGTR": "https://www.dgtr.gov.in/",
+    "D7_09_ECB_SHORT_TERM_DEBT": "https://www.rbi.org.in/Scripts/ECBView.aspx",
+    "D7_10_GLOBAL_DEMAND_FREIGHT": "https://fred.stlouisfed.org/series/DTWEXBGS",
+    "D8_03_GLOBAL_RISK_APPETITE": "https://fred.stlouisfed.org/series/DFII10",
+    "D8_05_MF_IMPLIED_FLOWS": "https://www.amfiindia.com/spages/NAVAll.txt",
+    "D8_06_SIP_STOPPAGE_REDEMPTION": "https://www.amfiindia.com/spages/NAVAll.txt",
+    "D8_07_MF_CASH_SMID_CROWDING": "https://www.amfiindia.com/",
+    "D8_10_DEMAT_ADDITIONS": "https://www.cdslindia.com/",
+}
+
+
+def _resolve_source_url(indicator_id: str, extractor_module: str) -> str:
+    return INDICATOR_SOURCE_URLS.get(indicator_id) or MODULE_SOURCE_URLS.get(extractor_module, "")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -147,7 +147,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D9_10_CONCALL_DIFFUSION": IndicatorSpec("level", "CONCALL_DIFFUSION_NET"),
     "D9_11_CAPE_SHILLER_PE": IndicatorSpec("level", "NSE_NIFTY50_PE"),
     "D9_12_BUFFET_MCAP_GDP": IndicatorSpec("ratio_4q_sum", "NSE_TOTAL_MCAP_CR", "MOSPI_GDP_NOMINAL_Q", "NA", "2022-23", scale=100.0),
-    "D9_13_NIFTY_FWD_PE_1Y": IndicatorSpec("level", "MANUAL_NIFTY_FWD_PE_1Y"),
+    "D9_13_NIFTY_FWD_PE_1Y": IndicatorSpec("implied_fwd_pe", "NSE_NIFTY50_PE", "RBI_SPF_1Y_CPI"),
     "D9_14_BYEY_SPREAD": IndicatorSpec("byey_spread", "NSE_NIFTY50_EARNINGS_YIELD", "INDIA_GSEC_10Y_MONTHLY", scale=100.0),
 }
 
@@ -321,6 +321,18 @@ def _compute_raw_series(store: MacroStore, spec: IndicatorSpec, native_freq: str
         m4["value_latest"] = (m4["value_latest"] / m4["sum4_l"]) * spec.scale
         m4["value_first_print"] = (m4["value_first_print"] / m4["sum4_f"]) * spec.scale
         return m4[["obs_date", "value_latest", "value_first_print"]].reset_index(drop=True)
+    elif spec.kind == "implied_fwd_pe":
+        # RBI-SPF Implied 1Y Forward P/E = Trailing Nifty 50 P/E / (1 + (Real GDP trend 7.0% + RBI SPF 1Y CPI) / 100)
+        # Uses nearest/backward ASOF alignment so daily Nifty 50 P/E updates Forward P/E every trading day.
+        m_fpe = pd.merge_asof(
+            a_dt, b_dt[["_dt", "value_latest", "value_first_print"]],
+            on="_dt", direction="nearest", suffixes=("_pe", "_cpi"),
+        ).dropna(subset=["value_latest_pe", "value_latest_cpi"])
+        g_l = 1.0 + (7.0 + m_fpe["value_latest_cpi"]) / 100.0
+        g_f = 1.0 + (7.0 + m_fpe["value_first_print_cpi"]) / 100.0
+        m_fpe["value_latest"] = (m_fpe["value_latest_pe"] / g_l).round(2)
+        m_fpe["value_first_print"] = (m_fpe["value_first_print_pe"] / g_f).round(2)
+        return m_fpe[["obs_date", "value_latest", "value_first_print"]].reset_index(drop=True)
     elif spec.kind == "byey_spread":
         # Put daily Nifty Earnings Yield on the left, ASOF-join combined G-Sec 10Y (monthly + daily FBIL)
         fbil_df = store.get_spliced_series("FBIL_GSEC_10Y", target_base_year="NA")

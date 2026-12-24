@@ -497,6 +497,30 @@
     .ind-inspect-cue { color: var(--accent); font-weight: 500; opacity: 0; transition: opacity 0.15s; }
     .ind-tile:hover .ind-inspect-cue { opacity: 1; }
 
+    /* Master-Detail Split List (Left Indicator List -> Right Detailed Graph) */
+    .ind-master-list {
+      display: flex; flex-direction: column; gap: 4px;
+      max-height: 560px; overflow-y: auto; padding-right: 2px;
+    }
+    .ind-list-row {
+      display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center;
+      padding: 9px 11px; border: 1px solid transparent; border-left: 3px solid transparent;
+      border-bottom-color: var(--border-quiet); border-radius: 6px;
+      cursor: pointer; transition: background 0.12s, border-color 0.12s;
+    }
+    .ind-list-row:hover { background: var(--bg-hover); }
+    .ind-list-row.active {
+      background: var(--accent-soft); border-color: var(--accent-border);
+      border-left: 3px solid var(--accent);
+    }
+    .ind-list-row.stale-row:not(.active) { border-left-color: var(--warn-amber); }
+    .ind-list-row.muted-row { opacity: 0.62; }
+    .ind-list-name { font-size: 12.5px; font-weight: 600; color: var(--text-primary); line-height: 1.3; }
+    .ind-list-meta { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 3px; font-size: 11px; color: var(--text-muted); }
+    .ind-list-right { text-align: right; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+    .ind-list-val { font-size: 13.5px; font-weight: 700; color: var(--text-primary); line-height: 1.2; }
+    .ind-list-sub { font-size: 11px; font-weight: 600; }
+
     @keyframes wtFlash {
       0% { background: var(--accent-soft); }
       100% { background: transparent; }
@@ -614,15 +638,6 @@
   </header>
 
   <!-- =========================================================================
-       PERSISTENT 6-KPI MACRO CONTEXT TICKER STRIP (CENTERED 1440px)
-  ========================================================================= -->
-  <div class="ticker-wrap">
-    <div class="container">
-      <div class="ticker-grid" id="tickerStrip" aria-label="Persistent macro context strip"></div>
-    </div>
-  </div>
-
-  <!-- =========================================================================
        MAIN CONTENT SHELL (ALL 6 PAGES STRICTLY IN 1440px)
   ========================================================================= -->
   <main class="main-wrap">
@@ -633,9 +648,6 @@
 
       <!-- ========================== PAGE 1: HOME ========================== -->
       <section class="page active" id="page-home" aria-label="Home">
-        <!-- Above-the-Fold 5-Cell Executive Verdict Row -->
-        <div class="verdict-row" id="verdictRow"></div>
-
         <!-- 10 Landing Page KPIs Strip (finallist.xlsx rows 98-107) -->
         <div class="section-bar">
           <h2 class="section-title">10 Landing Page KPIs</h2>
@@ -655,138 +667,27 @@
               <button class="seg-btn" role="tab" aria-selected="false" data-df="neutral">Neutral / Mixed</button>
               <button class="seg-btn" role="tab" aria-selected="false" data-df="watch">Watch / Tight</button>
             </div>
-            <a href="#all9ComparisonSection" class="anchor-link">All 9 indexes ↓</a>
+            <a href="#homeSummaryMatrixSection" class="anchor-link">Summary matrix ↓</a>
             <button class="btn primary" onclick="switchPage('domains')">Open weight studio →</button>
           </div>
         </div>
         <div class="domain-grid-9" id="homeDomainGrid9"></div>
 
-        <!-- Section 2: All 9 Domain Composite Indexes — Live Comparison Card -->
-        <article class="card layer-1" id="all9ComparisonSection" style="margin-bottom:22px; scroll-margin-top:76px;">
+        <!-- Section 2: All 9 Macro Domain Indexes — Summary Matrix -->
+        <article class="card layer-1" id="homeSummaryMatrixSection" style="margin-bottom:22px; scroll-margin-top:76px;">
           <div class="chart-head">
             <div class="chart-title-row">
               <div class="chart-title-wrap">
-                <h2 class="chart-headline" id="hl-all9">Live custom-weighted 0–100 composite scores across all 9 macro domains</h2>
-                <button class="edit-btn" aria-label="Edit all 9 domains headline" onclick="toggleEdit('hl-all9')">✎</button>
+                <h2 class="chart-headline">All 9 Macro Domain Indexes — Summary Matrix</h2>
               </div>
-              <div class="seg" id="all9ViewCtrl">
-                <button class="seg-btn active" data-v="bar">Current Score Bars</button>
-                <button class="seg-btn" data-v="overlay">10Y Multi-Domain Overlay</button>
-              </div>
+              <button class="btn" onclick="downloadCSV('all9')">Download All 9 CSV</button>
             </div>
-            <p class="chart-subtitle">Computed live from DuckDB Gold polarity-adjusted percentiles · Updates instantly when any domain weights change</p>
+            <p class="chart-subtitle">Click any domain row to open its constituent indicators and live weight sliders in Domain Indexes</p>
           </div>
-          <div id="all9OverlayChecks" class="overlay-checks" style="display:none;"></div>
-          <div class="chart-body" id="chart-all9" style="min-height: 290px;"></div>
-          <div class="chart-table-view" id="tbl-all9"></div>
-          <div class="chart-foot">
-            <span id="all9FooterSrc">Live DuckDB Gold</span>
-            <div class="foot-actions">
-              <button class="foot-btn" onclick="toggleTable('all9', this)">Table</button>
-              <button class="foot-btn" onclick="downloadPNG('chart-all9', 'all_9_domain_indexes')">PNG</button>
-              <button class="foot-btn" onclick="downloadCSV('all9')">CSV</button>
-              <button class="foot-btn" onclick="openMethodology('domain_indexes')">Method</button>
-            </div>
+          <div class="table-scroll">
+            <table class="data-table" id="homeAll9SummaryTable"></table>
           </div>
         </article>
-
-        <!-- Section 3: Inflection Signals — Built Monitors (Starting with #1 Sectoral Budget Utilisation) -->
-        <div class="section-bar">
-          <h2 class="section-title" id="homeBridgeTitle">Inflection Signals — #1 Sectoral Budget Utilisation</h2>
-          <a href="#" class="anchor-link" onclick="switchPage('signals'); return false;">Open Sectoral Budget Utilisation →</a>
-        </div>
-        <div class="bridge-strip" id="homeBridgeStrip"></div>
-
-        <!-- Section 4: Valuation, Market Temperature & Long-Horizon Synthesis -->
-        <div class="section-bar" id="synthesisChartsSection" style="scroll-margin-top: 76px;">
-          <h2 class="section-title">Valuation, market temperature &amp; long-horizon synthesis</h2>
-          <span class="muted" style="font-size:12px;">Percentiles anchored to active Structural Baseline (Settings)</span>
-        </div>
-
-        <div class="grid-12">
-          <article class="card layer-1 col-6">
-            <div class="chart-head">
-              <div class="chart-title-row">
-                <div class="chart-title-wrap">
-                  <h2 class="chart-headline" id="hl-temp">Loading market temperature…</h2>
-                  <button class="edit-btn" aria-label="Edit market temperature headline" onclick="toggleEdit('hl-temp')">✎</button>
-                </div>
-                <span class="chip chip-warn num" id="oaktreeChip">—</span>
-              </div>
-              <p class="chart-subtitle">Oaktree-style 5-factor checklist · Live DuckDB historical percentiles (0 = Ice cold, 100 = Overheated)</p>
-            </div>
-            <div class="table-scroll" style="flex:1;"><table class="temp-table" id="tempTable"></table></div>
-            <div class="chart-foot">
-              <span id="foot-temp">RBI DBIE, NSE, FRED · Live DuckDB Gold</span>
-              <div class="foot-actions">
-                <button class="foot-btn" onclick="openMethodology('temperature')">Method</button>
-              </div>
-            </div>
-          </article>
-
-          <article class="card layer-1 col-6">
-            <div class="chart-head">
-              <div class="chart-title-row">
-                <div class="chart-title-wrap">
-                  <h2 class="chart-headline" id="hl-val">Loading valuation snapshot…</h2>
-                  <button class="edit-btn" aria-label="Edit valuation headline" onclick="toggleEdit('hl-val')">✎</button>
-                </div>
-              </div>
-              <p class="chart-subtitle">Live historical valuation percentiles from DuckDB Gold</p>
-            </div>
-            <div class="chart-body" id="chart-val-size" style="min-height: 185px;"></div>
-            <div class="chart-table-view" id="tbl-val-size"></div>
-            <div class="val-stat-row" id="valStatRow"></div>
-            <div class="chart-foot">
-              <span id="foot-val">NSE, MOSPI, FBIL · Live DuckDB Gold</span>
-              <div class="foot-actions">
-                <button class="foot-btn" onclick="toggleTable('val-size', this)">Table</button>
-                <button class="foot-btn" onclick="downloadPNG('chart-val-size', 'valuation_snapshot')">PNG</button>
-                <button class="foot-btn" onclick="downloadCSV('val-size')">CSV</button>
-              </div>
-            </div>
-          </article>
-        </div>
-
-        <div class="grid-12">
-          <article class="card layer-1 col-5">
-            <div class="chart-head">
-              <div class="chart-title-row">
-                <div class="chart-title-wrap"><h2 class="chart-headline">What changed — Live diff &amp; IC audit</h2></div>
-                <span class="chip chip-neutral" id="weeklyFeedCount">—</span>
-              </div>
-              <p class="chart-subtitle">Automated risk triggers, data revisions &amp; house_views.yaml rating log</p>
-            </div>
-            <div class="feed-list" id="weeklyFeed"></div>
-            <div class="chart-foot">
-              <span id="foot-changed">Automated diff engine · Rules managed in Risks &amp; Health</span>
-            </div>
-          </article>
-
-          <article class="card editorial col-7">
-            <div class="chart-head">
-              <div class="chart-title-row">
-                <div class="chart-title-wrap">
-                  <h2 class="chart-headline" id="hl-cotd">Loading Chart of the Day…</h2>
-                  <button class="edit-btn" aria-label="Edit chart of the day headline" onclick="toggleEdit('hl-cotd')">✎</button>
-                </div>
-                <button class="btn" onclick="openCotdArchive()">Search archive</button>
-              </div>
-              <p class="chart-subtitle" id="cotdSub">Editorial thesis (house_views.yaml) paired with live DuckDB Gold series</p>
-            </div>
-            <p id="cotdThesis" class="muted" style="margin:0 0 10px; font-size:12.5px;"></p>
-            <div class="chart-body" id="chart-cotd"></div>
-            <div class="chart-table-view" id="tbl-cotd"></div>
-            <div class="chart-foot">
-              <span id="foot-cotd">Live DuckDB Gold</span>
-              <div class="foot-actions">
-                <button class="foot-btn" onclick="toggleTable('cotd', this)">Table</button>
-                <button class="foot-btn" onclick="downloadPNG('chart-cotd', 'chart_of_the_day')">PNG</button>
-                <button class="foot-btn" onclick="downloadCSV('cotd')">CSV</button>
-              </div>
-            </div>
-          </article>
-        </div>
       </section>
 
       <!-- ========================== PAGE 2: DOMAIN INDEXES STUDIO ========================== -->
@@ -795,32 +696,23 @@
           <div class="pill-ribbon" id="studioDomainRibbon" role="tablist" aria-label="Select macro domain"></div>
         </div>
 
-        <!-- ALL CONSTITUENT INDICATORS TILE GRID (5-COL DESKTOP) -->
+        <!-- MASTER-DETAIL CONSTITUENT INDICATORS -->
         <div id="domainConstituentsSection">
           <div class="ind-tiles-header">
-            <div class="ind-tiles-meta">
-              <h2 class="section-title" id="indTilesTitle">All Constituent Indicators</h2>
-              <span class="chip chip-neutral" id="indFreshPill">—</span>
-              <span class="chip chip-pos num" id="indActiveWtPill">—</span>
-            </div>
-            <div class="ind-tiles-controls">
-              <div class="seg" id="indTileFilterCtrl" role="tablist" aria-label="Filter constituent indicators">
-                <button class="seg-btn active" role="tab" aria-selected="true" data-if="all">All</button>
-                <button class="seg-btn" role="tab" aria-selected="false" data-if="top3">Top-3</button>
-                <button class="seg-btn" role="tab" aria-selected="false" data-if="constructive">Constructive (≥60)</button>
-                <button class="seg-btn" role="tab" aria-selected="false" data-if="watch">Watch (&lt;45)</button>
-                <button class="seg-btn" role="tab" aria-selected="false" data-if="stale">Stale</button>
+            <h2 class="section-title" id="indTilesTitle">Growth, Activity &amp; Capex</h2>
+          </div>
+          <div class="grid-12" style="align-items:start;">
+            <div class="col-4">
+              <div class="card layer-2" style="padding:10px 10px;">
+                <div class="ind-master-list" id="domainIndicatorTilesGrid" role="listbox" aria-label="Domain constituent indicators"></div>
               </div>
-              <select class="input" id="indTileSortCtrl" aria-label="Sort constituent indicators">
-                <option value="default">Sort: Default Order</option>
-                <option value="weight">Sort: Highest Weight</option>
-                <option value="score_desc">Sort: Highest Score</option>
-                <option value="score_asc">Sort: Lowest Score</option>
-                <option value="delta_desc">Sort: Strongest 3M Δ</option>
-              </select>
+            </div>
+            <div class="col-8">
+              <article class="card layer-1" id="domainInlineInspector" style="min-height: 500px;">
+                <div class="muted" style="padding:24px;">Select an indicator on the left to inspect its full historical chart…</div>
+              </article>
             </div>
           </div>
-          <div class="ind-tile-grid" id="domainIndicatorTilesGrid"></div>
         </div>
 
         <!-- Primary 12-Col Split Studio (8 cols Charts + 4 cols Sticky Inline Weight Customizer) -->
@@ -831,35 +723,6 @@
 
         <div class="grid-12">
           <div class="col-8" style="display:flex; flex-direction:column; gap:18px;">
-            <article class="card layer-2">
-              <div class="chart-head">
-                <div class="chart-title-row">
-                  <div class="chart-title-wrap">
-                    <h2 class="chart-headline" id="studioMainHeadline">Domain Index</h2>
-                    <button class="edit-btn" aria-label="Edit domain index headline" onclick="toggleEdit('studioMainHeadline')">✎</button>
-                  </div>
-                  <div id="studioScoreBadges" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"></div>
-                </div>
-                <div class="chart-subtitle">
-                  <span>Live custom-weighted composite (0–100) · Neutral grey ±1σ band around historical mean</span>
-                  <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; color:var(--text-secondary);">
-                    <input type="checkbox" id="toggleTop3Proxy" checked /> Show Top-3 Flagship Proxy (dashed)
-                  </label>
-                </div>
-              </div>
-              <div class="chart-body" id="chart-studio-main" style="min-height: 290px;"></div>
-              <div class="chart-table-view" id="tbl-studio-main"></div>
-              <div class="chart-foot">
-                <span id="studioFooterSrc">Live DuckDB Gold</span>
-                <div class="foot-actions">
-                  <button class="foot-btn" onclick="toggleTable('studio-main', this)">Table</button>
-                  <button class="foot-btn" onclick="downloadPNG('chart-studio-main', state.activeDomain + '_index')">PNG</button>
-                  <button class="foot-btn" onclick="downloadCSV('studio-main')">CSV</button>
-                  <button class="foot-btn" onclick="openMethodology('domain_indexes')">Method</button>
-                </div>
-              </div>
-            </article>
-
             <article class="card layer-2">
               <div class="chart-head">
                 <div class="chart-title-row">
@@ -905,44 +768,6 @@
             </aside>
           </div>
         </div>
-
-        <!-- All 9 Domain Indexes Summary Matrix -->
-        <div class="grid-12">
-          <article class="card layer-2 col-12">
-            <div class="chart-head">
-              <div class="chart-title-row">
-                <h2 class="chart-headline">All 9 Macro Domain Indexes — Summary Matrix</h2>
-                <button class="btn xs" onclick="downloadCSV('all9')">Download All 9 CSV</button>
-              </div>
-              <p class="chart-subtitle">Click any domain row to load its constituent indicators and weight sliders above</p>
-            </div>
-            <div class="table-scroll"><table class="data-table" id="all9SummaryTable"></table></div>
-          </article>
-        </div>
-
-        <!-- Structural Cycle Context (Live Stacked Panels) -->
-        <div class="section-bar" style="margin-top:6px;">
-          <h2 class="section-title">Structural cycle context (Live DuckDB Gold)</h2>
-        </div>
-
-        <div class="grid-12">
-          <article class="card layer-2 col-6">
-            <div class="chart-head">
-              <div class="chart-title-row"><h2 class="chart-headline" id="hl-realrate">Real Policy Rate vs Nominal GDP</h2></div>
-              <p class="chart-subtitle">Stacked panels sharing x-axis · Top: Real Policy Rate (%) · Bottom: Nominal GDP YoY (%)</p>
-            </div>
-            <div class="chart-body" id="chart-realrate" style="min-height: 280px;"></div>
-            <div class="chart-foot"><span id="foot-realrate">RBI DBIE, MOSPI · Live DuckDB Gold</span></div>
-          </article>
-          <article class="card layer-2 col-6">
-            <div class="chart-head">
-              <div class="chart-title-row"><h2 class="chart-headline" id="hl-corpbs">Industrial Capacity Utilisation (OBICUS) &amp; IIP Momentum</h2></div>
-              <p class="chart-subtitle">Stacked panels · Top: RBI OBICUS (%) · Bottom: MoSPI IIP Use-Based (%)</p>
-            </div>
-            <div class="chart-body" id="chart-corplev" style="min-height: 280px;"></div>
-            <div class="chart-foot"><span id="foot-corplev">RBI OBICUS, MOSPI · Live DuckDB Gold</span></div>
-          </article>
-        </div>
       </section>
 
       <!-- ========================== PAGE 3: SECTORS ========================== -->
@@ -967,16 +792,6 @@
                 <p class="chart-subtitle">8 covered sectors from config/house_views.yaml paired with live DuckDB Gold macro driver z-scores</p>
               </div>
               <div class="table-scroll" id="ratingsContainer"></div>
-            </article>
-          </div>
-
-          <div class="grid-12">
-            <article class="card layer-2 col-12">
-              <div class="chart-head">
-                <div class="chart-title-row"><h2 class="chart-headline">Sector Macro-Driver Monitor (Live DuckDB Gold)</h2></div>
-                <p class="chart-subtitle">Latest live prints, percentiles, and observation dates for each sector's primary macro drivers</p>
-              </div>
-              <div class="table-scroll" id="sectorDriversContainer"></div>
             </article>
           </div>
         </div>
@@ -1077,37 +892,33 @@
         <div class="grid-12" id="themesGrid"></div>
       </section>
 
-      <!-- ========================== PAGE 6: RISKS & HEALTH ========================== -->
-      <section class="page" id="page-risks" aria-label="Risks and Health">
-        <div class="grid-12">
-          <article class="card layer-2 col-12">
-            <div class="chart-head"><div class="chart-title-row"><h2 class="chart-headline">Macro &amp; Market Risk Watchlist (Live DuckDB Gold)</h2></div><p class="chart-subtitle">Automated threshold triggers evaluated on latest Gold prints with observation date &amp; age</p></div>
-            <div class="table-scroll"><table class="data-table" id="riskTable"></table></div>
-          </article>
+      <!-- ========================== PAGE 6: DATA HEALTH TRACKER ========================== -->
+      <section class="page" id="page-risks" aria-label="Indicator Data Health Tracker">
+        <div class="section-bar">
+          <h2 class="section-title">Indicator Data Health Tracker</h2>
+          <div class="section-bar-right">
+            <input type="search" class="input" id="healthSearchInput" placeholder="Search indicator, domain, or source…" style="width:240px;" />
+            <select class="input" id="healthDomainFilter" aria-label="Filter by domain">
+              <option value="all">All 9 Domains</option>
+            </select>
+            <div class="seg" id="healthStatusFilter" role="tablist" aria-label="Filter by data status">
+              <button class="seg-btn active" data-hs="all">All</button>
+              <button class="seg-btn" data-hs="fresh">Fresh</button>
+              <button class="seg-btn" data-hs="stale">Stale</button>
+              <button class="seg-btn" data-hs="missing">No Data</button>
+            </div>
+            <button class="btn" onclick="downloadCSV('ind-health')">Download CSV</button>
+          </div>
         </div>
 
         <div class="grid-12">
-          <article class="card layer-2 col-6">
-            <div class="chart-head"><div class="chart-title-row"><h2 class="chart-headline">Analyst Threshold Alerts</h2></div><p class="chart-subtitle">Evaluated live against DuckDB Gold latest prints; add or remove rules below</p></div>
-            <form id="alertForm" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
-              <select class="input" id="alInd" style="flex:2; min-width:160px;">
-                <option value="D5_01_SCB_CREDIT_DEPOSIT_CD">SCB Credit / Deposit Ratio</option>
-                <option value="D3_01_CPI_HEADLINE_CORE">Headline CPI (%)</option>
-                <option value="D7_06_INDIAN_CRUDE_INR">Indian Crude (INR/bbl)</option>
-                <option value="D4_04_GSEC_CURVE_SLOPE">10Y G-Sec Yield (%)</option>
-                <option value="D8_03_GLOBAL_RISK_APPETITE">US 10Y TIPS Real Yield (%)</option>
-              </select>
-              <select class="input" id="alOp" aria-label="Operator"><option value=">">&gt;</option><option value="<">&lt;</option></select>
-              <input class="input num" id="alVal" type="number" step="0.1" placeholder="80.0" required style="width:78px;" />
-              <input class="input" id="alOwner" placeholder="Owner" value="A. Kulkarni" required style="width:110px;" />
-              <button type="submit" class="btn primary">Add Alert</button>
-            </form>
-            <div class="table-scroll"><table class="data-table" id="alertsTable"></table></div>
-          </article>
-
-          <article class="card layer-2 col-6">
-            <div class="chart-head"><div class="chart-title-row"><h2 class="chart-headline">Data Health &amp; Pipeline Runs Governance</h2></div><p class="chart-subtitle">Live status per extractor module from DuckDB pipeline_runs (SUCCESS, NO_NEW_DATA, PARTIAL_FAILURE, FAILED)</p></div>
-            <div class="table-scroll"><table class="data-table" id="healthTable"></table></div>
+          <article class="card layer-2 col-12">
+            <div class="chart-head" style="margin-bottom:8px;">
+              <div class="chart-title-row">
+                <span class="muted" id="healthTrackerSummary" style="font-size:12px;">Loading all 94 indicators…</span>
+              </div>
+            </div>
+            <div class="table-scroll"><table class="data-table" id="healthTrackerTable"></table></div>
           </article>
         </div>
       </section>
@@ -1201,6 +1012,8 @@
       all9View: 'bar',
       all9Selected: ['domain_1', 'domain_2', 'domain_5', 'domain_9'],
       activeDomain: 'domain_1',
+      activeIndByDomain: {},
+      inlineSeriesMode: 'raw',
       drawerDomain: 'domain_1',
       indTileFilter: 'all',
       indTileSort: 'default',
@@ -1213,7 +1026,10 @@
       budgetDate: null,
       sig1Sort: 'util_asc',
       themeFilter: 'all',
-      showThemeTrends: false
+      showThemeTrends: false,
+      healthSearch: '',
+      healthDomain: 'all',
+      healthStatus: 'all'
     };
 
     let LANDING = null;
@@ -1819,13 +1635,38 @@
       }
     }
 
+    function renderHomeAll9SummaryMatrix() {
+      const tbl = document.getElementById('homeAll9SummaryTable');
+      if (!tbl) return;
+      const allComp = DOM_INDEXES.catalog.map(d => computeDomainSeries(d.slug));
+      tbl.innerHTML = `
+        <thead><tr><th>Macro Domain</th><th>Regime</th><th class="num">Index (0–100)</th><th class="num">3M Δ</th><th class="num">1Y Δ</th><th class="num">Top-3 Proxy</th><th class="num">Live Inds</th><th>Weights</th></tr></thead>
+        <tbody>${allComp.map(x => `
+          <tr style="cursor:pointer;" onclick="openDomainInStudio('${esc(x.cat.slug)}')">
+            <td style="font-weight:600;">${esc(x.cat.domain)}</td>
+            <td><span class="chip ${x.regime.cls}">${esc(x.regime.label)}</span></td>
+            <td class="num" style="font-weight:700;">${x.cur !== null ? x.cur.toFixed(1) : '—'}</td>
+            <td class="num ${x.d3m >= 0 ? 'pos' : 'neg'}">${x.d3m >= 0 ? '▲ +' : '▼ '}${x.d3m.toFixed(1)}</td>
+            <td class="num ${x.d1y >= 0 ? 'pos' : 'neg'}">${x.d1y >= 0 ? '▲ +' : '▼ '}${x.d1y.toFixed(1)}</td>
+            <td class="num">${x.top3Cur !== null ? x.top3Cur.toFixed(1) : '—'}</td>
+            <td class="num">${x.liveCount}/${x.totalCount}</td>
+            <td><span class="chip ${x.custom ? 'chip-pos' : 'chip-outline'}" style="font-size:11px;">${x.custom ? 'Custom' : 'Default'}</span></td>
+          </tr>`).join('')}</tbody>`;
+      TABLE_DATA['all9'] = {
+        headers: ['Macro Domain', 'Regime', 'Index (0-100)', '3M Δ', '1Y Δ', 'Top-3 Proxy', 'Live Inds', 'Weights'],
+        rows: allComp.map(x => [
+          x.cat.domain, x.regime.label, x.cur !== null ? x.cur.toFixed(1) : '—',
+          (x.d3m >= 0 ? '+' : '') + x.d3m.toFixed(1), (x.d1y >= 0 ? '+' : '') + x.d1y.toFixed(1),
+          x.top3Cur !== null ? x.top3Cur.toFixed(1) : '—', `${x.liveCount}/${x.totalCount}`,
+          x.custom ? 'Custom' : 'Default'
+        ])
+      };
+    }
+
     function renderHome() {
-      renderVerdict();
       renderLandingKpis();
       renderHomeDomains9();
-      renderAll9Comparison();
-      renderHomeBridge();
-      renderHomeSynthesis();
+      renderHomeAll9SummaryMatrix();
     }
 
     /* =========================================================================
@@ -1850,50 +1691,6 @@
         </button>`).join('');
 
       renderDomainIndicatorTiles(cm);
-
-      const hl = document.getElementById('studioMainHeadline');
-      if (hl.getAttribute('data-edited-for') !== d.slug) {
-        hl.textContent = `${d.domain} stands at ${cm.cur !== null ? cm.cur.toFixed(1) : '—'} (${cm.regime.label}) — ${cm.d3m >= 0 ? 'improving' : 'softening'} over 3M`;
-      }
-      document.getElementById('studioScoreBadges').innerHTML = `
-        <span class="chip ${cm.regime.cls} num" style="font-weight:700;">${cm.cur !== null ? cm.cur.toFixed(1) + ' / 100' : 'Pending'} · ${esc(cm.regime.label)}</span>
-        <span class="chip chip-neutral num">3M ${cm.d3m >= 0 ? '▲ +' : '▼ '}${cm.d3m.toFixed(1)}</span>
-        <span class="chip chip-neutral num">1Y ${cm.d1y >= 0 ? '▲ +' : '▼ '}${cm.d1y.toFixed(1)}</span>`;
-      document.getElementById('studioFooterSrc').textContent = `Live DuckDB Gold · Updated ${LANDING.meta.generated_at_ist} · ${cm.activeCount}/${cm.totalCount} active live indicators`;
-
-      const yrs = state.tactical5y ? 5 : state.zoom;
-      const sliceN = Math.min(cm.dates.length, yrs * 12);
-      const sD = cm.dates.slice(-sliceN), sFull = cm.full.slice(-sliceN), sTop3 = cm.top3.slice(-sliceN);
-      const lastX = sD[sD.length - 1];
-      const traces = [{ x: sD, y: sFull, mode: 'lines', connectgaps: true, name: 'Full Index', line: { color: c.blue, width: 2.5 } }];
-      const anns = [];
-      if (cm.cur !== null) anns.push({ x: lastX, y: cm.cur, xanchor: 'left', xshift: 6, text: `<b>Full ${cm.cur.toFixed(1)}</b>`, showarrow: false, font: { size: 11.5, color: c.blue } });
-
-      if (state.showTop3Proxy) {
-        traces.push({ x: sD, y: sTop3, mode: 'lines', connectgaps: true, name: 'Top-3 Proxy', line: { color: c.orange, width: 1.8, dash: 'dash' } });
-        if (cm.top3Cur !== null) anns.push({ x: lastX, y: cm.top3Cur, xanchor: 'left', xshift: 6, text: `Top-3 ${cm.top3Cur.toFixed(1)}`, showarrow: false, font: { size: 11, color: c.orange } });
-      }
-
-      const shapes = [];
-      if (cm.mean !== null && cm.sd !== null && cm.sd > 0) {
-        shapes.push(
-          { type: 'rect', xref: 'paper', x0: 0, x1: 1, y0: Math.max(0, cm.mean - cm.sd), y1: Math.min(100, cm.mean + cm.sd), fillcolor: c.bandNeutral, line: { width: 0 }, layer: 'below' },
-          { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: cm.mean, y1: cm.mean, line: { color: c.zero, dash: 'dash', width: 1.2 } }
-        );
-      }
-
-      Plotly.react('chart-studio-main', traces, baseLayout({
-        margin: { l: 44, r: 92, t: 10, b: 30 },
-        yaxis: { range: [0, 100], title: 'Domain Index (0–100)', gridcolor: c.grid },
-        shapes, annotations: anns
-      }), { responsive: true, displayModeBar: false });
-
-      setTableData('studio-main', ['Month', 'Full Index', 'Top-3 Proxy'],
-        cm.dates.slice(-12).map((dt, idx) => {
-          const t = cm.dates.length - 12 + idx;
-          return [dt, cm.full[t] !== null ? cm.full[t].toFixed(1) : '—', cm.top3[t] !== null ? cm.top3[t].toFixed(1) : '—'];
-        }).reverse()
-      );
 
       // Component Contribution Breakdown
       const contribs = d.indicators.map(ind => {
@@ -1923,13 +1720,13 @@
       if (contribEl.removeAllListeners) contribEl.removeAllListeners('plotly_click');
       contribEl.on('plotly_click', ev => {
         const indId = ev.points[0] && ev.points[0].customdata;
-        if (indId) openIndicatorQuickInspect(d.slug, indId);
+        if (indId) selectDomainIndicator(d.slug, indId, true);
       });
 
       document.getElementById('studioContribTable').innerHTML = `
         <thead><tr><th>Constituent Indicator</th><th class="num">Raw Value</th><th class="num">Score</th><th class="num">Eff. Wt</th><th class="num">Contrib.</th><th>Obs Date</th></tr></thead>
         <tbody>${contribs.map(x => `
-          <tr style="cursor:pointer;" onclick="openIndicatorQuickInspect('${esc(d.slug)}','${esc(x.ind.indicator_id)}')">
+          <tr style="cursor:pointer;" onclick="selectDomainIndicator('${esc(d.slug)}','${esc(x.ind.indicator_id)}', true)">
             <td style="font-weight:500;">${esc(x.ind.display_name)} ${x.ind.is_landing_3 ? '<span class="chip chip-top3">Top 3</span>' : ''}</td>
             <td class="num">${esc(x.ind.formatted_value)}</td>
             <td class="num">${x.sc !== null ? x.sc.toFixed(0) : '—'}</td>
@@ -1959,26 +1756,133 @@
 
       document.getElementById('studioWeightSliders').innerHTML = buildWeightSlidersHTML(d.slug, cm);
 
-      document.getElementById('all9SummaryTable').innerHTML = `
-        <thead><tr><th>Macro Domain</th><th>Regime</th><th class="num">Index (0–100)</th><th class="num">3M Δ</th><th class="num">1Y Δ</th><th class="num">Top-3 Proxy</th><th class="num">Live Inds</th><th>Weights</th></tr></thead>
-        <tbody>${allComp.map(x => `
-          <tr style="cursor:pointer; ${x.cat.slug === d.slug ? 'background:var(--accent-soft);' : ''}" onclick="state.activeDomain='${esc(x.cat.slug)}'; renderDomainStudio();">
-            <td style="font-weight:600;">${esc(x.cat.domain)}</td>
-            <td><span class="chip ${x.regime.cls}">${esc(x.regime.label)}</span></td>
-            <td class="num" style="font-weight:700;">${x.cur !== null ? x.cur.toFixed(1) : '—'}</td>
-            <td class="num ${x.d3m >= 0 ? 'pos' : 'neg'}">${x.d3m >= 0 ? '▲ +' : '▼ '}${x.d3m.toFixed(1)}</td>
-            <td class="num ${x.d1y >= 0 ? 'pos' : 'neg'}">${x.d1y >= 0 ? '▲ +' : '▼ '}${x.d1y.toFixed(1)}</td>
-            <td class="num">${x.top3Cur !== null ? x.top3Cur.toFixed(1) : '—'}</td>
-            <td class="num">${x.liveCount}/${x.totalCount}</td>
-            <td><span class="chip ${x.custom ? 'chip-pos' : 'chip-outline'}" style="font-size:11px;">${x.custom ? 'Custom' : 'Default'}</span></td>
-          </tr>`).join('')}</tbody>`;
+      // Load full domain series and render the selected indicator's detailed graph on the right
+      await renderDomainInlineInspector(d.slug, state.activeIndByDomain[d.slug]);
+    }
 
-      // Live Structural Cycle Context Stacked Charts
+    async function selectDomainIndicator(slug, indId, scrollTop = false) {
+      state.activeIndByDomain[slug] = indId;
+      const cm = computeDomainSeries(slug);
+      renderDomainIndicatorTiles(cm);
+      await renderDomainInlineInspector(slug, indId);
+      if (scrollTop) {
+        const el = document.getElementById('domainConstituentsSection');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+
+    async function renderDomainInlineInspector(slug, indId) {
+      const box = document.getElementById('domainInlineInspector');
+      if (!box) return;
       try {
-        const [d1, d4] = await Promise.all([fetchDomain('domain_1'), fetchDomain('domain_4')]);
-        renderStackedPair('chart-realrate', (d4.indicators || []).find(x => x.indicator_id === 'D4_01_REAL_POLICY_RATE'), (d1.indicators || []).find(x => x.indicator_id === 'D1_01_GDP_GVA_DEFLATOR'), 'Real %', 'GDP %', 'foot-realrate');
-        renderStackedPair('chart-corplev', (d1.indicators || []).find(x => x.indicator_id === 'D1_04_CAP_UTIL_OBICUS_PMI'), (d1.indicators || []).find(x => x.indicator_id === 'D1_03_IIP_USE_BASED'), 'OBICUS %', 'IIP %', 'foot-corplev');
-      } catch (_) {}
+        await fetchDomain(slug);
+      } catch (err) {
+        box.innerHTML = `<div class="neg" style="padding:16px;">Failed to load domain series: ${esc(err.message)}</div>`;
+        return;
+      }
+      const domData = DOMAIN_CACHE[slug];
+      const allInds = domData?.indicators || [];
+      const ind = allInds.find(x => x.indicator_id === indId) || allInds.find(x => x.has_data) || allInds[0];
+      if (!ind) {
+        box.innerHTML = `<div class="muted" style="padding:20px;">No indicators available for this domain.</div>`;
+        return;
+      }
+      state.activeIndByDomain[slug] = ind.indicator_id;
+      const cm = computeDomainSeries(slug);
+      const effW = (cm.effW[ind.indicator_id] || 0) * 100;
+      const scoreLatest = ind.score_latest;
+      const contribPts = (scoreLatest !== null && scoreLatest !== undefined) ? (scoreLatest * (cm.effW[ind.indicator_id] || 0)).toFixed(2) : '—';
+
+      box.innerHTML = `
+        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+          <div>
+            <h3 style="margin:0 0 6px; font-size:16px; font-weight:700; color:var(--text-primary);">${esc(ind.display_name)}</h3>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="chip chip-neutral">${esc(domData.domain)}</span>
+              ${ind.is_landing_3 ? '<span class="chip chip-top3">Top 3 Flagship</span>' : ''}
+              <span class="chip chip-outline num">Weight: ${effW.toFixed(1)}%</span>
+              ${ind.has_data ? `<span class="chip chip-neutral">${fmtAgeBadge(ind.obs_date_short, ind.data_age_days, ind.is_stale)}</span>` : `<span class="chip chip-warn">${esc(ind.pipeline_status)}</span>`}
+            </div>
+          </div>
+          <div class="seg">
+            <button class="seg-btn ${state.inlineSeriesMode === 'raw' ? 'active' : ''}" onclick="state.inlineSeriesMode='raw'; renderDomainInlineInspector('${esc(slug)}','${esc(ind.indicator_id)}');">Raw Series</button>
+            <button class="seg-btn ${state.inlineSeriesMode === 'score' ? 'active' : ''}" onclick="state.inlineSeriesMode='score'; renderDomainInlineInspector('${esc(slug)}','${esc(ind.indicator_id)}');">Score (0–100)</button>
+          </div>
+        </div>
+
+        <div class="modal-kpi-grid">
+          <div class="modal-kpi-box">
+            <div class="modal-kpi-k">Current Raw Value</div>
+            <div class="modal-kpi-v">${esc(ind.formatted_value)}</div>
+            <div class="modal-kpi-s">${esc(ind.native_freq)} · ${ind.obs_count} obs</div>
+          </div>
+          <div class="modal-kpi-box">
+            <div class="modal-kpi-k">3M Change</div>
+            <div class="modal-kpi-v ${ind.direction === 'pos' ? 'pos' : (ind.direction === 'neg' ? 'neg' : '')}">${esc(ind.formatted_delta)}</div>
+            <div class="modal-kpi-s">Obs: ${fmtAgeText(ind.obs_date_short, ind.data_age_days)}</div>
+          </div>
+          <div class="modal-kpi-box">
+            <div class="modal-kpi-k">Percentile &amp; Score</div>
+            <div class="modal-kpi-v">${scoreLatest !== null && scoreLatest !== undefined ? scoreLatest.toFixed(0) + ' / 100' : '—'}</div>
+            <div class="modal-kpi-s">${fmtPctile(ind)} · Polarity ${ind.polarity > 0 ? '+1' : '−1'}</div>
+          </div>
+          <div class="modal-kpi-box">
+            <div class="modal-kpi-k">Domain Contribution</div>
+            <div class="modal-kpi-v">${contribPts} pts</div>
+            <div class="modal-kpi-s">${effW.toFixed(1)}% effective weight</div>
+          </div>
+        </div>
+
+        <div id="chart-inline-ind" style="height:310px;"></div>
+        <div class="chart-table-view" id="tbl-inline-ind"></div>
+
+        <div class="modal-def-box">
+          <strong>Source &amp; Lineage:</strong> ${esc(ind.primary_source)} · Extractor: <code>${esc(ind.extractor_module)}</code> (${esc(ind.pipeline_status)}) · ${ind.series.has_first_print ? 'First-print vintage overlay available in Settings.' : 'Revised history only.'}
+        </div>
+
+        <div class="chart-foot" style="margin-top:12px;">
+          <span>Live DuckDB Gold · ${esc(ind.indicator_id)}</span>
+          <div class="foot-actions">
+            <button class="foot-btn" onclick="toggleTable('inline-ind', this)">Table</button>
+            <button class="foot-btn" onclick="downloadPNG('chart-inline-ind', '${esc(ind.indicator_id)}')">PNG</button>
+            <button class="foot-btn" onclick="downloadCSV('inline-ind')">CSV</button>
+            <button class="btn primary xs" onclick="jumpToIndicatorWeight('${esc(slug)}','${esc(ind.indicator_id)}')">Adjust Weight ↓</button>
+          </div>
+        </div>`;
+
+      if (!ind.has_data || !ind.series.dates.length) {
+        renderNoDataBox('chart-inline-ind', ind);
+        setTableData('inline-ind', ['Date', 'Value'], [['—', 'No live data yet']]);
+        return;
+      }
+
+      const c = colors();
+      const useScore = state.inlineSeriesMode === 'score';
+      const vals = useScore ? (ind.series.scores || []) : (ind.series.revised || []);
+      const sl = sliceSeriesByZoom(ind.series.dates, vals, useScore ? [] : ind.series.first_print);
+      const mode = sl.x.length === 1 ? 'markers' : 'lines';
+      const traces = [{ x: sl.x, y: sl.y, mode, name: useScore ? 'Normalized Score' : 'Latest Revised', line: { color: c.blue, width: 2.3 }, marker: { color: c.blue, size: sl.x.length === 1 ? 9 : 4 } }];
+      if (!useScore && state.vintage && ind.series.has_first_print && sl.e.length === sl.x.length) {
+        traces.push({ x: sl.x, y: sl.e, mode, name: 'First-Print', line: { color: c.orange, width: 1.5, dash: 'dot' } });
+      }
+      const shapes = [];
+      if (!useScore && sl.x.length >= 2 && ind.mean !== null && ind.std !== null && ind.std > 0) {
+        shapes.push(
+          { type: 'rect', xref: 'paper', x0: 0, x1: 1, y0: ind.mean - ind.std, y1: ind.mean + ind.std, fillcolor: c.bandNeutral, line: { width: 0 }, layer: 'below' },
+          { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: ind.mean, y1: ind.mean, line: { color: c.zero, dash: 'dash', width: 1.2 } }
+        );
+      }
+      Plotly.react('chart-inline-ind', traces, baseLayout({
+        margin: { l: 54, r: 20, t: 10, b: 30 },
+        yaxis: { title: useScore ? 'Normalized Score (0–100)' : ind.display_name.slice(0, 28), range: useScore ? [0, 100] : undefined, gridcolor: c.grid },
+        shapes, showlegend: traces.length > 1, legend: { orientation: 'h', y: 1.14 }
+      }), { responsive: true, displayModeBar: false });
+
+      const step = Math.max(1, Math.floor(sl.x.length / 36));
+      const rows = [];
+      for (let i = 0; i < sl.x.length; i += step) rows.push([sl.x[i], sl.y[i]]);
+      if (sl.x.length > 1 && rows[rows.length - 1][0] !== sl.x[sl.x.length - 1]) rows.push([sl.x[sl.x.length - 1], sl.y[sl.y.length - 1]]);
+      setTableData('inline-ind', ['Date', useScore ? 'Normalized Score (0–100)' : ind.display_name], rows.reverse());
     }
 
     function renderStackedPair(divId, topInd, botInd, topLbl, botLbl, footId) {
@@ -2003,71 +1907,37 @@
     function renderDomainIndicatorTiles(cm) {
       const d = cm.cat;
       const n = cm.dates.length;
-      const staleCount = d.indicators.filter(i => i.has_data && i.is_stale).length;
-      const freshCount = d.indicators.filter(i => i.has_data && !i.is_stale).length;
 
-      document.getElementById('indTilesTitle').textContent = `All ${d.indicators.length} Constituent Indicators — ${d.domain}`;
-      document.getElementById('indFreshPill').textContent = `${freshCount} fresh · ${staleCount} stale · ${d.indicators.length - cm.liveCount} pending`;
-      document.getElementById('indFreshPill').className = staleCount > 0 ? 'chip chip-stale' : 'chip chip-neutral';
-      document.getElementById('indActiveWtPill').textContent = `${cm.activeCount}/${cm.liveCount} live weighted · ${cm.rawSum.toFixed(0)}%`;
+      // Show only the clean domain name (strip leading "1. ")
+      const cleanName = d.domain.replace(/^\d+\.\s*/, '');
+      document.getElementById('indTilesTitle').textContent = cleanName;
 
-      let items = d.indicators.map((ind, idx) => {
+      const items = d.indicators.map((ind, idx) => {
         const ser = DOM_INDEXES.scores[d.slug][ind.indicator_id] || [];
         const curSc = ser.length ? ser[n - 1] : null;
-        const prevSc = (n >= 4 && ser[n - 4] !== null) ? ser[n - 4] : curSc;
-        const d3m = (curSc !== null && prevSc !== null) ? Number((curSc - prevSc).toFixed(1)) : 0;
         const rawW = domainWeights[d.slug][ind.indicator_id] || 0;
         const effW = Number((cm.effW[ind.indicator_id] * 100).toFixed(1));
-        return { ind, idx, ser, curSc, d3m, rawW, effW };
+        return { ind, idx, ser, curSc, rawW, effW };
       });
-
-      if (state.indTileFilter === 'top3') items = items.filter(x => x.ind.is_landing_3);
-      else if (state.indTileFilter === 'constructive') items = items.filter(x => x.curSc !== null && x.curSc >= 60);
-      else if (state.indTileFilter === 'watch') items = items.filter(x => x.curSc !== null && x.curSc < 45);
-      else if (state.indTileFilter === 'stale') items = items.filter(x => x.ind.is_stale);
-
-      if (state.indTileSort === 'weight') items.sort((a, b) => b.effW - a.effW);
-      else if (state.indTileSort === 'score_desc') items.sort((a, b) => (b.curSc ?? -1) - (a.curSc ?? -1));
-      else if (state.indTileSort === 'score_asc') items.sort((a, b) => (a.curSc ?? 999) - (b.curSc ?? 999));
-      else if (state.indTileSort === 'delta_desc') items.sort((a, b) => b.d3m - a.d3m);
 
       const grid = document.getElementById('domainIndicatorTilesGrid');
       if (!items.length) {
-        grid.innerHTML = `<div class="card layer-2" style="grid-column: 1 / -1; text-align:center; color:var(--text-muted);">No indicators match the selected filter in ${esc(d.short_name)}.</div>`;
+        grid.innerHTML = `<div style="padding:18px; text-align:center; color:var(--text-muted);">No indicators in ${esc(cleanName)}.</div>`;
         return;
       }
 
+      const activeId = state.activeIndByDomain[d.slug] || (items.find(x => x.ind.has_data)?.ind.indicator_id) || items[0].ind.indicator_id;
+      state.activeIndByDomain[d.slug] = activeId;
+
       grid.innerHTML = items.map(x => {
         const ind = x.ind;
-        const isUp = x.d3m >= 0;
-        const wtBadge = !ind.has_data
-          ? `<span class="chip chip-neutral" style="font-size:10.5px; padding:0 5px;">${esc(ind.pipeline_status)}</span>`
-          : (x.rawW === 0 ? `<span class="chip chip-outline" style="font-size:10.5px; padding:0 5px;">0% muted</span>` : `<span class="chip chip-neutral num" style="font-size:10.5px; padding:0 5px;">${x.effW.toFixed(0)}% wt</span>`);
+        const isActive = ind.indicator_id === activeId;
         return `
-          <div class="ind-tile ${ind.is_stale ? 'stale-tile' : ''} ${(!ind.has_data || x.rawW === 0) ? 'muted-tile' : ''}" role="button" tabindex="0" onclick="openIndicatorQuickInspect('${esc(d.slug)}', '${esc(ind.indicator_id)}')">
-            <div class="ind-tile-top">
-              <div class="ind-tile-title" title="${esc(ind.display_name)}">${esc(ind.display_name)}</div>
-              <div class="ind-tile-badges">
-                ${ind.is_landing_3 ? '<span class="chip chip-top3">Top 3</span>' : ''}
-                ${wtBadge}
-                ${ind.is_stale ? '<span class="chip chip-stale">⚠ Stale</span>' : ''}
-              </div>
-            </div>
-            <div class="ind-tile-mid">
-              <div>
-                <div class="ind-tile-raw">${ind.has_data ? esc(ind.formatted_value) : '<span class="muted" style="font-size:12px;">No live data</span>'}</div>
-                <div class="ind-tile-chg ${ind.direction === 'pos' ? 'pos' : (ind.direction === 'neg' ? 'neg' : 'muted')}">${esc(ind.formatted_delta)}</div>
-              </div>
-              <div>${safeSparkSVG(x.ser.slice(-18), isUp, 72, 26)}</div>
-            </div>
-            <div class="ind-tile-quant">
-              <span>Score <strong>${x.curSc !== null ? x.curSc.toFixed(0) : '—'}</strong>/100</span>
-              <span>${fmtPctile(ind)}</span>
-              <span>${ind.polarity > 0 ? '+1' : '−1'}</span>
-            </div>
-            <div class="ind-tile-foot">
-              <span>${ind.has_data ? fmtAgeText(ind.obs_date_short, ind.data_age_days) : esc(ind.extractor_module)}</span>
-              <span class="ind-inspect-cue">Inspect ↗</span>
+          <div class="ind-list-row ${isActive ? 'active' : ''} ${(!ind.has_data || x.rawW === 0) ? 'muted-row' : ''}" role="option" aria-selected="${isActive}" tabindex="0" onclick="selectDomainIndicator('${esc(d.slug)}', '${esc(ind.indicator_id)}')">
+            <div class="ind-list-name">${esc(ind.display_name)}</div>
+            <div class="ind-list-right">
+              <div class="ind-list-val">${ind.has_data ? esc(ind.formatted_value) : '<span class="muted" style="font-size:11.5px;">No data</span>'}</div>
+              <div class="ind-list-sub ${ind.direction === 'pos' ? 'pos' : (ind.direction === 'neg' ? 'neg' : 'muted')}">${ind.has_data ? esc(ind.formatted_delta) : '—'}</div>
             </div>
           </div>`;
       }).join('');
@@ -2106,7 +1976,7 @@
         rafWeightUpdate = true;
         requestAnimationFrame(() => {
           rafWeightUpdate = false;
-          if (state.page === 'home') { renderHomeDomains9(); renderAll9Comparison(); }
+          if (state.page === 'home') { renderHomeDomains9(); renderHomeAll9SummaryMatrix(); }
           if (state.page === 'domains') renderDomainStudio();
           if (document.getElementById('domainWeightsDrawer').classList.contains('open')) renderDomainWeightsDrawer();
         });
@@ -2127,7 +1997,7 @@
         if (t3.length === 3) domainWeights[slug][t3[0].indicator_id] = 34;
       }
       saveDomainWeights();
-      if (state.page === 'home') { renderHomeDomains9(); renderAll9Comparison(); }
+      if (state.page === 'home') { renderHomeDomains9(); renderHomeAll9SummaryMatrix(); }
       if (state.page === 'domains') renderDomainStudio();
       if (document.getElementById('domainWeightsDrawer').classList.contains('open')) renderDomainWeightsDrawer();
       showToast(`Applied ${mode} weights to ${cat.short_name}`);
@@ -2147,7 +2017,7 @@
         }
       });
       saveDomainWeights();
-      if (state.page === 'home') { renderHomeDomains9(); renderAll9Comparison(); }
+      if (state.page === 'home') { renderHomeDomains9(); renderHomeAll9SummaryMatrix(); }
       if (state.page === 'domains') renderDomainStudio();
       if (document.getElementById('domainWeightsDrawer').classList.contains('open')) renderDomainWeightsDrawer();
       showToast('Normalized domain weights to 100%');
@@ -2373,15 +2243,6 @@
         const log = (LANDING.house_views && LANDING.house_views.rating_audit_log) || [];
         rc.innerHTML = `<table class="data-table"><thead><tr><th>Date</th><th>Sector</th><th>Horizon</th><th>Action</th><th>Owner</th><th>Rationale</th></tr></thead><tbody>${log.map(e => `<tr><td class="num">${esc(e.date)}</td><td><strong>${esc(e.sector)}</strong></td><td>${esc(e.horizon)}</td><td>${esc(e.action)}</td><td>${esc(e.owner)}</td><td>${esc(e.rationale)}</td></tr>`).join('')}</tbody></table>`;
       }
-
-      document.getElementById('sectorDriversContainer').innerHTML = `<table class="data-table"><thead><tr><th>Sector</th><th>Driver 1</th><th>Driver 2</th><th>Driver 3</th></tr></thead><tbody>${secs.map(s => `<tr>
-        <td style="font-weight:600;">${esc(s.name)}</td>
-        ${(s.indicators || []).slice(0, 3).map(ind => `<td>
-          <div style="font-weight:500;">${esc(ind.display_name.slice(0, 34))}</div>
-          <div class="num"><strong>${esc(ind.formatted_value)}</strong> <span class="muted">(${fmtPctile(ind)})</span></div>
-          <div style="font-size:11px;" class="muted">${ind.has_data ? fmtAgeBadge(ind.obs_date_short, ind.data_age_days, ind.is_stale) : esc(ind.pipeline_status)}</div>
-        </td>`).join('')}
-      </tr>`).join('')}</tbody></table>`;
     }
 
     async function renderSectorDeepDive() {
@@ -2599,36 +2460,94 @@
     }
 
     function renderRisks() {
-      const risks = LANDING.risks || [];
-      const rChip = st => `<span class="chip ${st === 'RED' ? 'chip-warn' : (st === 'AMBER' ? 'chip-stale' : (st === 'GREEN' ? 'chip-pos' : 'chip-neutral'))}">${esc(st)}</span>`;
-      document.getElementById('riskTable').innerHTML = `<thead><tr><th>Rule</th><th>Indicator ID</th><th class="num">Current</th><th>Status</th><th>Obs Date &amp; Age</th></tr></thead><tbody>${risks.map(r => `<tr>
-        <td style="font-weight:600;">${esc(r.rule)}</td><td class="muted"><code>${esc(r.indicator_id)}</code></td>
-        <td class="num" style="font-weight:600;">${r.value !== null && r.value !== undefined ? esc(r.value) : '—'}</td>
-        <td>${rChip(r.status)}</td><td>${r.obs_date ? fmtAgeText(r.obs_date, r.data_age_days) : 'No live print'}</td>
-      </tr>`).join('')}</tbody>`;
+      const domSel = document.getElementById('healthDomainFilter');
+      if (domSel && domSel.options.length <= 1 && DOM_INDEXES?.catalog) {
+        DOM_INDEXES.catalog.forEach(d => {
+          const opt = document.createElement('option');
+          opt.value = d.slug;
+          opt.textContent = d.domain;
+          domSel.appendChild(opt);
+        });
+      }
 
-      document.getElementById('alertsTable').innerHTML = `<thead><tr><th>Indicator</th><th>Rule</th><th class="num">Current</th><th>Owner</th><th>Status</th><th class="num">Action</th></tr></thead><tbody>${ALERTS.map((a, i) => `<tr>
-        <td style="font-weight:600;">${esc(a.label)}</td><td class="num">${esc(a.op)} ${esc(a.trig)}</td>
-        <td class="num">${a.cur !== null ? esc(a.cur) : '—'}</td><td class="muted">${esc(a.owner)}</td>
-        <td><span class="chip ${a.cur === null ? 'chip-neutral' : (a.active ? 'chip-warn' : 'chip-pos')}">${a.cur === null ? 'No data' : (a.active ? 'Triggered' : 'Armed')}</span></td>
-        <td class="num"><button class="foot-btn" onclick="deleteAlert(${i})">×</button></td>
-      </tr>`).join('')}</tbody>`;
+      const allRows = [];
+      (DOM_INDEXES?.catalog || []).forEach(d => {
+        const cleanDom = d.domain.replace(/^\d+\.\s*/, '');
+        (d.indicators || []).forEach(ind => {
+          const statusKey = !ind.has_data ? 'missing' : (ind.is_stale ? 'stale' : 'fresh');
+          allRows.push({ slug: d.slug, domain: cleanDom, ind, statusKey });
+        });
+      });
 
-      const health = LANDING.data_health || [];
-      const hChip = st => {
-        if (st === 'SUCCESS' || st === 'NO_NEW_DATA') return `<span class="chip chip-pos">${esc(st)}</span>`;
-        if (st === 'PARTIAL_FAILURE') return `<span class="chip chip-stale">⚠ PARTIAL_FAILURE</span>`;
-        if (st === 'FAILED') return `<span class="chip chip-warn">✕ FAILED</span>`;
-        return `<span class="chip chip-neutral">${esc(st)}</span>`;
+      const q = (state.healthSearch || '').trim().toLowerCase();
+      const filtered = allRows.filter(r => {
+        if (state.healthDomain !== 'all' && r.slug !== state.healthDomain) return false;
+        if (state.healthStatus !== 'all' && r.statusKey !== state.healthStatus) return false;
+        if (q) {
+          const hay = `${r.ind.display_name} ${r.ind.indicator_id} ${r.domain} ${r.ind.primary_source} ${r.ind.source_url || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const freshCnt = allRows.filter(r => r.statusKey === 'fresh').length;
+      const staleCnt = allRows.filter(r => r.statusKey === 'stale').length;
+      const missCnt = allRows.filter(r => r.statusKey === 'missing').length;
+      document.getElementById('healthTrackerSummary').textContent =
+        `Showing ${filtered.length} of ${allRows.length} indicators · ${freshCnt} fresh · ${staleCnt} stale · ${missCnt} pending · Last refreshed ${LANDING?.meta?.generated_at_ist || ''}`;
+
+      const statusBadge = r => {
+        if (r.statusKey === 'fresh') return `<span class="chip chip-pos">Live · Fresh</span>`;
+        if (r.statusKey === 'stale') return `<span class="chip chip-stale">⚠ Live · Stale</span>`;
+        return `<span class="chip chip-warn">No Live Data (${esc(r.ind.pipeline_status)})</span>`;
       };
-      document.getElementById('healthTable').innerHTML = `<thead><tr><th>Extractor Module</th><th>Last Run (IST)</th><th class="num">Rows</th><th>Revisions</th><th>Status</th></tr></thead><tbody>${health.map(h => `<tr>
-        <td><strong>${esc(h.module_name)}</strong>${h.error_message ? `<div class="muted" style="font-size:11px; max-width:250px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(h.error_message)}">${esc(h.error_message)}</div>` : ''}</td>
-        <td class="num">${esc(h.last_run_ist)}</td><td class="num">${h.rows_inserted}</td>
-        <td class="muted">${esc(h.revision_summary)}</td><td>${hChip(h.status)}</td>
-      </tr>`).join('')}</tbody>`;
-    }
 
-    function deleteAlert(idx) { ALERTS.splice(idx, 1); renderRisks(); showToast('Alert removed'); }
+      const linkCell = url => {
+        if (!url) return '<span class="muted">—</span>';
+        if (url.startsWith('http://') || url.startsWith('https://')) {
+          const shortHost = url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 44);
+          return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:none; font-weight:500;" title="${esc(url)}">${esc(shortHost)}${url.replace(/^https?:\/\/(www\.)?/, '').length > 44 ? '…' : ''} ↗</a>`;
+        }
+        return `<code class="muted" style="font-size:11px;">${esc(url)}</code>`;
+      };
+
+      document.getElementById('healthTrackerTable').innerHTML = `
+        <thead>
+          <tr>
+            <th>Indicator</th>
+            <th>Data Related To</th>
+            <th>Extracted From (Link)</th>
+            <th class="num">Last Updated Date</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>${filtered.length ? filtered.map(r => `
+          <tr>
+            <td>
+              <button class="domain-name-btn" style="font-size:12.5px;" onclick="state.activeDomain='${esc(r.slug)}'; state.activeIndByDomain['${esc(r.slug)}']='${esc(r.ind.indicator_id)}'; switchPage('domains');">${esc(r.ind.display_name)}</button>
+            </td>
+            <td>
+              <div style="font-weight:500;">${esc(r.domain)}</div>
+              <div class="muted" style="font-size:11px;">${esc(r.ind.primary_source)}</div>
+            </td>
+            <td>${linkCell(r.ind.source_url)}</td>
+            <td class="num">${r.ind.has_data ? esc(fmtAgeText(r.ind.obs_date_short, r.ind.data_age_days)) : '<span class="muted">—</span>'}</td>
+            <td>${statusBadge(r)}</td>
+          </tr>`).join('') : '<tr><td colspan="5" class="muted" style="text-align:center; padding:18px;">No indicators match your filter.</td></tr>'}
+        </tbody>`;
+
+      TABLE_DATA['ind-health'] = {
+        headers: ['Indicator', 'Domain', 'Primary Source', 'Extracted From (Link)', 'Last Updated Date', 'Status'],
+        rows: filtered.map(r => [
+          r.ind.display_name,
+          r.domain,
+          r.ind.primary_source,
+          r.ind.source_url || '',
+          r.ind.has_data ? fmtAgeText(r.ind.obs_date_short, r.ind.data_age_days) : '—',
+          r.statusKey === 'fresh' ? 'Live · Fresh' : (r.statusKey === 'stale' ? 'Live · Stale' : `No Live Data (${r.ind.pipeline_status})`)
+        ])
+      };
+    }
 
     /* =========================================================================
        OVERLAYS, METHODOLOGY, EXPORTS & EVENT WIRING
@@ -2732,7 +2651,6 @@
 
     function renderCurrentPage() {
       if (!LANDING || !DOM_INDEXES) return;
-      renderTicker();
       document.getElementById('settingsDot').classList.toggle('on', state.baseline !== '20y' || state.vintage || state.tactical5y);
       if (state.page === 'home') renderHome();
       else if (state.page === 'domains') renderDomainStudio();
@@ -2771,13 +2689,6 @@
       document.querySelectorAll('#all9ViewCtrl .seg-btn').forEach(x => x.classList.toggle('active', x === b));
       renderAll9Comparison();
     }));
-    document.querySelectorAll('#indTileFilterCtrl .seg-btn').forEach(b => b.addEventListener('click', () => {
-      state.indTileFilter = b.dataset.if;
-      document.querySelectorAll('#indTileFilterCtrl .seg-btn').forEach(x => x.classList.toggle('active', x === b));
-      renderDomainStudio();
-    }));
-    document.getElementById('indTileSortCtrl').addEventListener('change', e => { state.indTileSort = e.target.value; renderDomainStudio(); });
-    document.getElementById('toggleTop3Proxy').addEventListener('change', e => { state.showTop3Proxy = e.target.checked; renderDomainStudio(); });
     document.querySelectorAll('#sectorModeBar .seg-btn').forEach(b => b.addEventListener('click', () => {
       state.sectorMode = b.dataset.smode;
       document.querySelectorAll('#sectorModeBar .seg-btn').forEach(x => x.classList.toggle('active', x === b));
@@ -2806,20 +2717,13 @@
     }));
     document.getElementById('vintageToggle').addEventListener('change', e => { state.vintage = e.target.checked; renderCurrentPage(); });
     document.getElementById('tactical5yToggle').addEventListener('change', e => { state.tactical5y = e.target.checked; renderCurrentPage(); });
-    document.getElementById('alertForm').addEventListener('submit', e => {
-      e.preventDefault();
-      const sel = document.getElementById('alInd');
-      const indId = sel.value, label = sel.options[sel.selectedIndex].text;
-      const op = document.getElementById('alOp').value, trig = parseFloat(document.getElementById('alVal').value);
-      const owner = document.getElementById('alOwner').value.trim();
-      if (Number.isNaN(trig) || !owner) return;
-      const cur = IND_INDEX[indId]?.value_latest ?? null;
-      const active = cur !== null && (op === '>' ? cur > trig : cur < trig);
-      ALERTS.unshift({ indId, label, op, trig, cur, owner, active });
-      document.getElementById('alVal').value = '';
+    document.getElementById('healthSearchInput').addEventListener('input', e => { state.healthSearch = e.target.value; renderRisks(); });
+    document.getElementById('healthDomainFilter').addEventListener('change', e => { state.healthDomain = e.target.value; renderRisks(); });
+    document.querySelectorAll('#healthStatusFilter .seg-btn').forEach(b => b.addEventListener('click', () => {
+      state.healthStatus = b.dataset.hs;
+      document.querySelectorAll('#healthStatusFilter .seg-btn').forEach(x => x.classList.toggle('active', x === b));
       renderRisks();
-      showToast(`Added alert for ${label}`);
-    });
+    }));
     window.addEventListener('keydown', e => { if (e.key === 'Escape') closeOverlays(); });
     window.addEventListener('resize', () => document.querySelectorAll('.js-plotly-plot').forEach(el => Plotly.Plots.resize(el)));
     window.onload = loadAllData;

@@ -46,6 +46,7 @@ NSE_MARKET_STATUS_URL = "https://www.nseindia.com/api/marketStatus"
 NSE_FO_OI_URL_TMPL = "https://nsearchives.nseindia.com/content/nsccl/fao_participant_oi_{ddmmyyyy}.csv"
 NSE_MTF_URL_TMPL = "https://nsearchives.nseindia.com/content/equities/mrg_trading_{ddmmyy}.zip"
 NSE_IND_CLOSE_URL_TMPL = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{ddmmyyyy}.csv"
+NSE_MA_URL_TMPL = "https://nsearchives.nseindia.com/archives/equities/mkt/MA{ddmmyy}.csv"
 
 POLITE_DELAY_SECONDS = 0.4
 
@@ -569,6 +570,49 @@ def _extract_public_index_archive(session: requests.Session, *, mode: str) -> li
     return bundles
 
 
+def _parse_ma_mcap_csv(raw_bytes: bytes, fallback_date: dt.date) -> list[ObservationRecord]:
+    """Parse official NSE Daily Market Activity CSV (MA{ddmmyy}.csv) for Total Market Cap (Rs. Crores)."""
+    text = raw_bytes.decode("utf-8", errors="replace")
+    m = re.search(r"Total\s+Market\s+Capitalisation\s*\(Rs\.\s*Crores\)\s*,\s*([\d,]+(?:\.\d+)?)", text, re.I)
+    if not m:
+        return []
+    val = _parse_float(m.group(1))
+    if val is None or val <= 0:
+        return []
+    return [{"series_id": "NSE_TOTAL_MCAP_CR", "obs_date": fallback_date, "value": val, "base_year": "NA"}]
+
+
+def _extract_public_mcap_archive(session: requests.Session, *, mode: str) -> list[ExtractorBundle]:
+    """Backfill up to 250 trading days (~1Y) of daily NSE Total Market Cap (Rs Cr) from MA{ddmmyy}.csv."""
+    lookback = 250 if mode == "backfill" else 5
+    bundles: list[ExtractorBundle] = []
+    for day in recent_weekdays(lookback):
+        ddmmyy = day.strftime("%d%m%y")
+        url = NSE_MA_URL_TMPL.format(ddmmyy=ddmmyy)
+        try:
+            resp = session.get(url, timeout=20)
+            if resp.status_code == 404:
+                continue
+            resp.raise_for_status()
+            records = _parse_ma_mcap_csv(resp.content, fallback_date=day)
+            if records:
+                bundles.append(
+                    {
+                        "filename": f"MA{ddmmyy}.csv",
+                        "raw_bytes": resp.content,
+                        "native_freq": "D",
+                        "records": records,
+                        "source_url": url,
+                    }
+                )
+                if mode == "daily":
+                    break
+        except requests.RequestException as exc:
+            logger.warning("NSE MA mcap fetch failed for %s: %s", day.isoformat(), exc)
+        time.sleep(0.15)
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Run public NSE daily archives plus optional internal NSE connector adapter."""
     bundles: list[ExtractorBundle] = []
@@ -578,6 +622,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         bundles.append(_extract_public_block_deals(session))
         bundles.append(_extract_public_all_indices(session))
         bundles.append(_extract_public_market_cap(session))
+        bundles.extend(_extract_public_mcap_archive(session, mode=mode))
         bundles.extend(_extract_public_index_archive(session, mode=mode))
         bundles.extend(_extract_public_fo_participant_oi(session, mode=mode))
         bundles.extend(_extract_public_mtf(session, mode=mode))
