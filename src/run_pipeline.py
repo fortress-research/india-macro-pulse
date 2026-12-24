@@ -21,8 +21,10 @@ from typing import Any
 
 import yaml
 
+from src.exporters.build_json import DEFAULT_OUT_DIR, export_all
 from src.extractors.base import ExtractorBundle, PartialExtractionError, archive_bronze
 from src.storage.duckdb_store import MacroStore, sha256_bytes
+from src.transforms.indicators import build_gold_indicators
 
 logging.basicConfig(
     level=logging.INFO,
@@ -164,6 +166,8 @@ def run_pipeline(
     db_path: str | Path = "data/macro.duckdb",
     catalog_path: Path = DEFAULT_CATALOG_PATH,
     calendar_path: Path = DEFAULT_CALENDAR_PATH,
+    export_json: bool = True,
+    json_out_dir: Path | None = None,
 ) -> int:
     """Execute scheduled extractor modules; return 0 on full success, 1 on any failure."""
     run_id = f"{mode}-{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
@@ -173,6 +177,7 @@ def run_pipeline(
 
     store = MacroStore(db_path)
     failures = 0
+    total_rows_inserted = 0
     try:
         synced = sync_catalog_to_store(store, catalog_path)
         logger.info("Synced %d indicators from %s into dim_series", synced, catalog_path)
@@ -206,6 +211,7 @@ def run_pipeline(
                 inserted, revisions = ingest_bundles(
                     store, run_id, mod_name, bundles, run_date=today, skip_hash_check=force
                 )
+                total_rows_inserted += inserted
                 logger.info(
                     "SUCCESS: %s | rows_inserted=%d | revisions=%d",
                     mod_name,
@@ -218,6 +224,7 @@ def run_pipeline(
                     inserted, revisions = ingest_bundles(
                         store, run_id, mod_name, exc.bundles, run_date=today, skip_hash_check=force
                     )
+                    total_rows_inserted += inserted
                     logger.warning(
                         "PARTIAL_FAILURE: %s | ingested rows=%d revisions=%d | error=%s",
                         mod_name,
@@ -244,6 +251,27 @@ def run_pipeline(
                 )
     finally:
         store.close()
+
+    if total_rows_inserted > 0:
+        gold_summary = build_gold_indicators(db_path, catalog_path=catalog_path)
+        logger.info(
+            "Recomputed Gold: %d/%d indicators populated after ingesting %d Silver rows",
+            gold_summary["computed_count"],
+            gold_summary["total_catalog_indicators"],
+            total_rows_inserted,
+        )
+
+    if export_json:
+        target_out = json_out_dir
+        if target_out is None and Path(db_path).resolve() == Path("data/macro.duckdb").resolve():
+            target_out = DEFAULT_OUT_DIR
+        if target_out is not None:
+            export_store = MacroStore(db_path)
+            try:
+                written = export_all(export_store, out_dir=target_out)
+                logger.info("Exported %d static JSON files to %s", len(written), target_out)
+            finally:
+                export_store.close()
 
     return 1 if failures > 0 else 0
 

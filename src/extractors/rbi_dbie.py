@@ -17,9 +17,11 @@ import datetime as dt
 import io
 import logging
 import re
+import time
 from typing import Any
 
 import openpyxl
+from lxml import html as lhtml
 
 from src.extractors.base import (
     ExtractorBundle,
@@ -622,30 +624,136 @@ def _extract_t29_commercial_paper(session: Any, html: str) -> ExtractorBundle:
     }
 
 
+def _fetch_rbi_bulletin_month_html(session: Any, base_html: str, year: int, month: int) -> str:
+    """POST to RBI BS_ViewBulletin.aspx with hdnYear/hdnMonth to retrieve an archived monthly bulletin."""
+    doc = lhtml.fromstring(base_html)
+    form_data: dict[str, str] = {}
+    for inp in doc.xpath("//input[@name]"):
+        form_data[inp.get("name")] = inp.get("value", "")
+    for sel in doc.xpath("//select[@name]"):
+        form_data[sel.get("name")] = "0"
+    form_data["hdnYear"] = str(year)
+    form_data["hdnMonth"] = str(month)
+    form_data["__EVENTTARGET"] = ""
+    form_data["__EVENTARGUMENT"] = ""
+    resp = session.post(RBI_BULLETIN_URL, data=form_data, timeout=30)
+    resp.raise_for_status()
+    return resp.text
+
+
+def _extract_bulletin_issue(
+    session: Any,
+    bulletin_html: str,
+    *,
+    seen_urls: set[str],
+    is_latest: bool,
+) -> tuple[list[ExtractorBundle], list[str]]:
+    """Run all RBI Monthly Bulletin table parsers on a single issue's HTML + derive CD Ratio & Liquidity % NDTL."""
+    issue_bundles: list[ExtractorBundle] = []
+    issue_errors: list[str] = []
+    tasks = [
+        ("RBI T4A Forwards", "4A", _extract_t4a_forwards),
+        ("RBI T6 Money Stock", "6", _extract_t6_money_stock),
+        ("RBI T11 Reserve Money", "11", _extract_t11_reserve_money),
+        ("RBI T15 Sectoral Credit", "15", _extract_t15_sectoral_credit),
+        ("RBI T19C CPI 2024=100", "19C", _extract_t19c_cpi_2024),
+        ("RBI T20 Labour CPI-IW/AL/RL", "20", _extract_t20_other_cpi),
+        ("RBI T22 WPI 2022-23=100", "22", _extract_t22_wpi_2022),
+        ("RBI T29 Commercial Paper", "29", _extract_t29_commercial_paper),
+        ("RBI T33 FX Reserves", "33", _extract_t33_fx_reserves),
+        ("RBI T37 REER/NEER", "37", _extract_t37_reer_neer),
+        ("RBI T40 Balance of Payments", "40", _extract_t40_bop),
+    ]
+    for name, tbl_code, fn in tasks:
+        try:
+            url = _find_table_url(bulletin_html, tbl_code)
+            if url in seen_urls:
+                continue
+            seen_urls.add(url)
+            b = fn(session, bulletin_html)
+            issue_bundles.append(b)
+            logger.info("%s -> %d rows", name, len(b["records"]))
+        except Exception as exc:
+            if is_latest:
+                logger.error("rbi_dbie sub-feed FAILED [%s]: %s", name, exc)
+                issue_errors.append(f"{name}: {exc}")
+            else:
+                logger.debug("rbi_dbie historical skip [%s]: %s", name, exc)
+
+    # Derive System CD Ratio & Bankers' Liquidity % NDTL from this issue's Tables 6, 11, 15
+    vals: dict[str, tuple[dt.date, float]] = {}
+    for b in issue_bundles:
+        for rec in b["records"]:
+            if rec["series_id"] in {
+                "RBI_TOTAL_BANK_CREDIT_CR",
+                "RBI_DEMAND_DEPOSITS_CR",
+                "RBI_TIME_DEPOSITS_CR",
+                "RBI_BANKERS_DEPOSITS_CR",
+            }:
+                d_obj = rec["obs_date"] if isinstance(rec["obs_date"], dt.date) else dt.date.fromisoformat(str(rec["obs_date"]))
+                # Keep latest date within this bulletin issue for each series
+                if rec["series_id"] not in vals or d_obj >= vals[rec["series_id"]][0]:
+                    vals[rec["series_id"]] = (d_obj, float(rec["value"]))
+    if {"RBI_TOTAL_BANK_CREDIT_CR", "RBI_DEMAND_DEPOSITS_CR", "RBI_TIME_DEPOSITS_CR"} <= vals.keys():
+        dep = vals["RBI_DEMAND_DEPOSITS_CR"][1] + vals["RBI_TIME_DEPOSITS_CR"][1]
+        if dep > 0:
+            cd_ratio = round((vals["RBI_TOTAL_BANK_CREDIT_CR"][1] / dep) * 100.0, 2)
+            cd_date = vals["RBI_TOTAL_BANK_CREDIT_CR"][0]
+            derived_recs: list[ObservationRecord] = [
+                {"series_id": "RBI_SCB_CD_RATIO", "obs_date": cd_date, "value": cd_ratio, "base_year": "NA"}
+            ]
+            if "RBI_BANKERS_DEPOSITS_CR" in vals:
+                liq_pct = round((vals["RBI_BANKERS_DEPOSITS_CR"][1] / dep) * 100.0, 2)
+                derived_recs.append(
+                    {"series_id": "RBI_DURABLE_LIQUIDITY_PCT_NDTL", "obs_date": cd_date, "value": liq_pct, "base_year": "NA"}
+                )
+            issue_bundles.append(
+                {
+                    "filename": f"rbi_scb_cd_ratio_{cd_date.isoformat()}.json",
+                    "raw_bytes": f'{{"cd_ratio_pct": {cd_ratio}, "obs_date": "{cd_date.isoformat()}"}}'.encode("utf-8"),
+                    "native_freq": "M",
+                    "records": derived_recs,
+                    "source_url": RBI_BULLETIN_URL,
+                }
+            )
+    return issue_bundles, issue_errors
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Extract all core RBI Monthly Bulletin Excel workbooks (4A, 6, 11, 15, 29, 33, 37, 40)."""
+    """Extract all core RBI Monthly Bulletin Excel workbooks (4A, 6, 11, 15, 19C, 20, 22, 29, 33, 37, 40) + OBICUS + Policy Rate."""
     session = build_session()
     bundles: list[ExtractorBundle] = []
     errors: list[str] = []
+    seen_urls: set[str] = set()
 
     try:
-        bulletin_html = fetch_with_retry(RBI_BULLETIN_URL, session=session, timeout=25).text
-        tasks = [
-            ("RBI T4A Forwards", lambda: _extract_t4a_forwards(session, bulletin_html)),
-            ("RBI T6 Money Stock", lambda: _extract_t6_money_stock(session, bulletin_html)),
-            ("RBI T11 Reserve Money", lambda: _extract_t11_reserve_money(session, bulletin_html)),
-            ("RBI T15 Sectoral Credit", lambda: _extract_t15_sectoral_credit(session, bulletin_html)),
-            ("RBI T19C CPI 2024=100", lambda: _extract_t19c_cpi_2024(session, bulletin_html)),
-            ("RBI T20 Labour CPI-IW/AL/RL", lambda: _extract_t20_other_cpi(session, bulletin_html)),
-            ("RBI T22 WPI 2022-23=100", lambda: _extract_t22_wpi_2022(session, bulletin_html)),
-            ("RBI T29 Commercial Paper", lambda: _extract_t29_commercial_paper(session, bulletin_html)),
-            ("RBI T33 FX Reserves", lambda: _extract_t33_fx_reserves(session, bulletin_html)),
-            ("RBI T37 REER/NEER", lambda: _extract_t37_reer_neer(session, bulletin_html)),
-            ("RBI T40 Balance of Payments", lambda: _extract_t40_bop(session, bulletin_html)),
+        latest_html = fetch_with_retry(RBI_BULLETIN_URL, session=session, timeout=25).text
+        b_latest, e_latest = _extract_bulletin_issue(session, latest_html, seen_urls=seen_urls, is_latest=True)
+        bundles.extend(b_latest)
+        errors.extend(e_latest)
+
+        if mode == "backfill":
+            # Backfill prior 18 monthly RBI Bulletin issues via official ASP.NET archive POST
+            today = dt.date.today()
+            yr, mo = today.year, today.month
+            for _ in range(18):
+                mo -= 1
+                if mo == 0:
+                    mo = 12
+                    yr -= 1
+                try:
+                    time.sleep(0.25)
+                    hist_html = _fetch_rbi_bulletin_month_html(session, latest_html, yr, mo)
+                    b_hist, _ = _extract_bulletin_issue(session, hist_html, seen_urls=seen_urls, is_latest=False)
+                    bundles.extend(b_hist)
+                    logger.info("RBI Bulletin archive %04d-%02d -> %d bundles", yr, mo, len(b_hist))
+                except Exception as exc:
+                    logger.warning("RBI Bulletin archive %04d-%02d skipped: %s", yr, mo, exc)
+
+        for name, fn in [
             ("RBI OBICUS Capacity Utilisation", lambda: _extract_rbi_obicus(session)),
             ("RBI Policy Rate History (OECD/FRED)", _extract_india_policy_rate_history),
-        ]
-        for name, fn in tasks:
+        ]:
             try:
                 b = fn()
                 bundles.append(b)
@@ -653,41 +761,6 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
             except Exception as exc:
                 logger.error("rbi_dbie sub-feed FAILED [%s]: %s", name, exc)
                 errors.append(f"{name}: {exc}")
-
-        # Derive System CD Ratio & Bankers' Liquidity % NDTL from RBI Tables 6, 11, 15
-        vals: dict[str, tuple[dt.date, float]] = {}
-        for b in bundles:
-            for rec in b["records"]:
-                if rec["series_id"] in {
-                    "RBI_TOTAL_BANK_CREDIT_CR",
-                    "RBI_DEMAND_DEPOSITS_CR",
-                    "RBI_TIME_DEPOSITS_CR",
-                    "RBI_BANKERS_DEPOSITS_CR",
-                }:
-                    d_obj = rec["obs_date"] if isinstance(rec["obs_date"], dt.date) else dt.date.fromisoformat(str(rec["obs_date"]))
-                    vals[rec["series_id"]] = (d_obj, float(rec["value"]))
-        if {"RBI_TOTAL_BANK_CREDIT_CR", "RBI_DEMAND_DEPOSITS_CR", "RBI_TIME_DEPOSITS_CR"} <= vals.keys():
-            dep = vals["RBI_DEMAND_DEPOSITS_CR"][1] + vals["RBI_TIME_DEPOSITS_CR"][1]
-            if dep > 0:
-                cd_ratio = round((vals["RBI_TOTAL_BANK_CREDIT_CR"][1] / dep) * 100.0, 2)
-                cd_date = vals["RBI_TOTAL_BANK_CREDIT_CR"][0]
-                derived_recs: list[ObservationRecord] = [
-                    {"series_id": "RBI_SCB_CD_RATIO", "obs_date": cd_date, "value": cd_ratio, "base_year": "NA"}
-                ]
-                if "RBI_BANKERS_DEPOSITS_CR" in vals:
-                    liq_pct = round((vals["RBI_BANKERS_DEPOSITS_CR"][1] / dep) * 100.0, 2)
-                    derived_recs.append(
-                        {"series_id": "RBI_DURABLE_LIQUIDITY_PCT_NDTL", "obs_date": cd_date, "value": liq_pct, "base_year": "NA"}
-                    )
-                bundles.append(
-                    {
-                        "filename": f"rbi_scb_cd_ratio_{cd_date.isoformat()}.json",
-                        "raw_bytes": f'{{"cd_ratio_pct": {cd_ratio}, "obs_date": "{cd_date.isoformat()}"}}'.encode("utf-8"),
-                        "native_freq": "M",
-                        "records": derived_recs,
-                        "source_url": RBI_BULLETIN_URL,
-                    }
-                )
     finally:
         session.close()
 

@@ -1,1 +1,1 @@
-"""Static JSON and Monthly Macro Pack PDF exporters."""
+"""India Macro Pulse — Static JSON & PDF Exporters."""

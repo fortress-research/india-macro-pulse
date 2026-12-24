@@ -148,15 +148,24 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D9_11_CAPE_SHILLER_PE": IndicatorSpec("level", "NSE_NIFTY50_PE"),
     "D9_12_BUFFET_MCAP_GDP": IndicatorSpec("ratio_4q_sum", "NSE_TOTAL_MCAP_CR", "MOSPI_GDP_NOMINAL_Q", "NA", "2022-23", scale=100.0),
     "D9_13_NIFTY_FWD_PE_1Y": IndicatorSpec("level", "MANUAL_NIFTY_FWD_PE_1Y"),
-    "D9_14_BYEY_SPREAD": IndicatorSpec("spread_level", "FBIL_GSEC_10Y", "NSE_NIFTY50_EARNINGS_YIELD", scale=100.0),
+    "D9_14_BYEY_SPREAD": IndicatorSpec("byey_spread", "NSE_NIFTY50_EARNINGS_YIELD", "INDIA_GSEC_10Y_MONTHLY", scale=100.0),
 }
 
 
 def auto_register_base_links(store: MacroStore) -> int:
     """
-    Detect any series in `fact_observations` that have overlapping dates across two official
-    base years (e.g., 2011-12 -> 2022-23) and register ratio-splicing factors in `dim_base_links`.
+    Detect any index-level series in `fact_observations` that have overlapping dates across two
+    official base years (e.g., 2011-12 -> 2022-23) and register ratio-splicing factors in
+    `dim_base_links`. Excludes percentage/YoY rate series, which must never be ratio-spliced.
     """
+    store.con.execute(
+        """
+        DELETE FROM dim_base_links
+        WHERE UPPER(series_id) LIKE '%_YOY%'
+           OR UPPER(series_id) LIKE '%_PCT%'
+           OR UPPER(series_id) LIKE '%_RATE%'
+        """
+    )
     pairs = store.con.execute(
         """
         SELECT
@@ -166,13 +175,27 @@ def auto_register_base_links(store: MacroStore) -> int:
             MIN(a.obs_date) AS ov_start,
             MAX(a.obs_date) AS ov_end,
             COUNT(*) AS ov_points
-        FROM (SELECT DISTINCT series_id, obs_date, base_year FROM fact_observations WHERE base_year != 'NA') a
-        JOIN (SELECT DISTINCT series_id, obs_date, base_year FROM fact_observations WHERE base_year != 'NA') b
+        FROM (
+            SELECT DISTINCT series_id, obs_date, base_year
+            FROM fact_observations
+            WHERE base_year != 'NA'
+              AND UPPER(series_id) NOT LIKE '%_YOY%'
+              AND UPPER(series_id) NOT LIKE '%_PCT%'
+              AND UPPER(series_id) NOT LIKE '%_RATE%'
+        ) a
+        JOIN (
+            SELECT DISTINCT series_id, obs_date, base_year
+            FROM fact_observations
+            WHERE base_year != 'NA'
+              AND UPPER(series_id) NOT LIKE '%_YOY%'
+              AND UPPER(series_id) NOT LIKE '%_PCT%'
+              AND UPPER(series_id) NOT LIKE '%_RATE%'
+        ) b
           ON a.series_id = b.series_id
          AND a.obs_date = b.obs_date
          AND a.base_year < b.base_year
         GROUP BY 1, 2, 3
-        HAVING COUNT(*) >= 3
+        HAVING COUNT(*) >= 1
         """
     ).fetchall()
 
@@ -298,6 +321,26 @@ def _compute_raw_series(store: MacroStore, spec: IndicatorSpec, native_freq: str
         m4["value_latest"] = (m4["value_latest"] / m4["sum4_l"]) * spec.scale
         m4["value_first_print"] = (m4["value_first_print"] / m4["sum4_f"]) * spec.scale
         return m4[["obs_date", "value_latest", "value_first_print"]].reset_index(drop=True)
+    elif spec.kind == "byey_spread":
+        # Put daily Nifty Earnings Yield on the left, ASOF-join combined G-Sec 10Y (monthly + daily FBIL)
+        fbil_df = store.get_spliced_series("FBIL_GSEC_10Y", target_base_year="NA")
+        gsec_frames = [df_b[["obs_date", "value_latest", "value_first_print"]]]
+        if not fbil_df.empty:
+            fbil_df["obs_date"] = pd.to_datetime(fbil_df["obs_date"]).dt.date
+            gsec_frames.append(fbil_df[["obs_date", "value_latest", "value_first_print"]])
+        gsec_all = (
+            pd.concat(gsec_frames, ignore_index=True)
+            .drop_duplicates(subset=["obs_date"], keep="last")
+            .assign(_dt=lambda d: pd.to_datetime(d["obs_date"]))
+            .sort_values("_dt")
+        )
+        m_byey = pd.merge_asof(
+            a_dt, gsec_all[["_dt", "value_latest", "value_first_print"]],
+            on="_dt", direction="backward", suffixes=("_ey", "_gsec"),
+        ).dropna(subset=["value_latest_ey", "value_latest_gsec"])
+        m_byey["value_latest"] = (m_byey["value_latest_gsec"] - m_byey["value_latest_ey"]) * spec.scale
+        m_byey["value_first_print"] = (m_byey["value_first_print_gsec"] - m_byey["value_first_print_ey"]) * spec.scale
+        return m_byey[["obs_date", "value_latest", "value_first_print"]].reset_index(drop=True)
     else:
         raise ValueError(f"Unsupported indicator spec kind: {spec.kind}")
 
