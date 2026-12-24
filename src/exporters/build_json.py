@@ -48,7 +48,7 @@ UNIT_HINTS: dict[str, tuple[str, int]] = {
     "D1_05_POWER_PEAK_MET": ("num", 0),
     "D1_06_AUTO_CV_TRACTOR": ("pct", 1),
     "D1_07_FREIGHT_PULSE": ("num", 1),
-    "D2_01_VAHAN_RETAIL_AUTO": ("pct", 1),
+    "D2_01_VAHAN_RETAIL_AUTO": ("num", 0),
     "D2_02_RURAL_WAGES_MGNREGA": ("pct", 2),
     "D2_04_DIGITAL_DISCRETIONARY": ("inr_cr", 0),
     "D2_08_RESERVOIR_KHARIF": ("pct", 1),

@@ -85,6 +85,11 @@
     .pos { color: var(--accent); }
     .neg { color: var(--warn); }
     .muted { color: var(--text-muted); }
+    .trend-up { color: #15803d; font-weight: 700; }
+    .trend-down { color: #dc2626; font-weight: 700; }
+    .trend-flat { color: var(--text-muted); font-weight: 600; }
+    [data-theme="dark"] .trend-up { color: #4ade80; }
+    [data-theme="dark"] .trend-down { color: #f87171; }
 
     button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
       outline: 2px solid var(--accent);
@@ -366,8 +371,8 @@
     .dom-score-wrap { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .dom-rows { padding: 4px 14px 6px; flex: 1; }
     .dom-row {
-      display: grid; grid-template-columns: 1fr 54px 96px;
-      align-items: center; gap: 8px; padding: 8px 4px;
+      display: grid; grid-template-columns: 1fr auto;
+      align-items: center; gap: 10px; padding: 8px 4px;
       border-bottom: 1px solid var(--border-quiet); cursor: pointer; border-radius: 4px;
     }
     .dom-row:last-child { border-bottom: none; }
@@ -1394,18 +1399,22 @@
       const kpis = LANDING.landing_kpis || [];
       const loaded = kpis.filter(k => k.has_data).length;
       document.getElementById('kpiSummaryChip').textContent = `${loaded} / ${kpis.length} live`;
-      document.getElementById('landingKpiStrip').innerHTML = kpis.map(k => `
+      document.getElementById('landingKpiStrip').innerHTML = kpis.map(k => {
+        const hasDelta = k.has_data && k.formatted_delta && k.formatted_delta !== '—';
+        const tCls = k.direction === 'pos' ? 'trend-up' : (k.direction === 'neg' ? 'trend-down' : 'trend-flat');
+        const tArrow = k.direction === 'pos' ? '▲ ' : (k.direction === 'neg' ? '▼ ' : '');
+        return `
         <button class="kpi-strip-tile ${!k.has_data ? 'nodata' : (k.is_stale ? 'stale' : '')}" onclick="openIndicatorQuickInspect('${esc(k.domain_slug)}', '${esc(k.primary_id)}')">
           <div class="kpi-strip-top">
             <span>${esc(k.label)}</span>
-            ${k.has_data ? `<span class="${k.direction === 'pos' ? 'pos' : (k.direction === 'neg' ? 'neg' : 'muted')} num">${esc(k.formatted_delta)}</span>` : `<span class="chip chip-neutral" style="font-size:10px; padding:0 5px;">${esc(k.pipeline_status)}</span>`}
+            ${k.has_data ? `<span class="${tCls} num">${hasDelta ? tArrow + esc(k.formatted_delta) : '—'}</span>` : `<span class="chip chip-neutral" style="font-size:10px; padding:0 5px;">${esc(k.pipeline_status)}</span>`}
           </div>
           <div class="kpi-strip-val">${k.has_data ? esc(k.formatted_value) : '<span class="muted" style="font-size:12px;">No live data yet</span>'}</div>
           <div class="kpi-strip-foot">
             <span>${k.has_data ? fmtAgeBadge(k.obs_date_short, k.data_age_days, k.is_stale) : esc(k.primary_source)}</span>
-            <span>${k.has_data ? fmtPctile(k) : ''}</span>
           </div>
-        </button>`).join('');
+        </button>`;
+      }).join('');
     }
 
     function renderHomeDomains9() {
@@ -1419,8 +1428,7 @@
         const lDom = landingBySlug[d.slug] || { items: [] };
         const top3 = lDom.items || [];
         const arrow = cm.d3m >= 0 ? '▲' : '▼';
-        const dCls = cm.d3m >= 0 ? 'pos' : 'neg';
-        const sparkPts = cm.full.filter((_, idx) => idx % 8 === 0 || idx === cm.full.length - 1);
+        const dCls = cm.d3m >= 0 ? 'trend-up' : 'trend-down';
 
         return `
           <div class="domain-card">
@@ -1432,10 +1440,9 @@
               <div class="dom-head-bottom">
                 <div class="dom-score-wrap">
                   <span class="chip ${cm.regime.cls} num" style="font-weight:700;">${cm.cur !== null ? cm.cur.toFixed(1) + ' / 100' : 'Pending'}</span>
-                  <span class="num ${dCls}" style="font-size:11.5px; font-weight:600;">${arrow} ${cm.d3m >= 0 ? '+' : ''}${cm.d3m.toFixed(1)}</span>
+                  <span class="num ${dCls}" style="font-size:12px;">${arrow} ${cm.d3m >= 0 ? '+' : ''}${cm.d3m.toFixed(1)}</span>
                   ${cm.custom ? '<span class="chip chip-outline" style="font-size:10.5px; padding:0 5px;">Custom</span>' : ''}
                 </div>
-                <div>${safeSparkSVG(sparkPts, (cm.cur ?? 50) >= 50, 68, 22)}</div>
               </div>
             </div>
             <div class="dom-rows">
@@ -1447,11 +1454,12 @@
                         <div class="dom-ind-name">${esc(ind.display_name)}</div>
                         <div class="dom-ind-meta"><span>${esc(ind.extractor_module)} · <strong>${esc(ind.pipeline_status)}</strong></span></div>
                       </div>
-                      <div>${safeSparkSVG([], true, 52, 20)}</div>
                       <div class="dom-val-col"><div class="dom-val muted" style="font-size:11.5px;">No live data</div></div>
                     </div>`;
                 }
-                const isUp = ind.direction !== 'neg';
+                const hasDelta = ind.formatted_delta && ind.formatted_delta !== '—';
+                const tCls = ind.direction === 'pos' ? 'trend-up' : (ind.direction === 'neg' ? 'trend-down' : 'trend-flat');
+                const tArrow = ind.direction === 'pos' ? '▲' : (ind.direction === 'neg' ? '▼' : '—');
                 return `
                   <div class="dom-row" onclick="openIndicatorQuickInspect('${esc(d.slug)}', '${esc(ind.indicator_id)}')">
                     <div>
@@ -1461,10 +1469,9 @@
                         ${fmtAgeBadge(ind.obs_date_short, ind.data_age_days, ind.is_stale)}
                       </div>
                     </div>
-                    <div>${safeSparkSVG(ind.spark, isUp, 52, 20)}</div>
                     <div class="dom-val-col">
                       <div class="dom-val">${esc(ind.formatted_value)}</div>
-                      <div class="dom-sub ${isUp ? 'pos' : 'neg'}">${esc(ind.formatted_delta)} · ${fmtPctile(ind)}</div>
+                      <div class="dom-sub ${tCls}">${tArrow}${hasDelta ? ' ' + esc(ind.formatted_delta) : ''}</div>
                     </div>
                   </div>`;
               }).join('')}
