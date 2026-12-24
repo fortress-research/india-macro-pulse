@@ -93,12 +93,15 @@ def _detect_latest_month_date(rows: list[tuple[Any, ...]]) -> dt.date:
             return dt.datetime.strptime(m_full.group(1).replace("  ", " "), "%B %d, %Y").date()
         except ValueError:
             pass
-    yrs = [int(y) for y in re.findall(r"\b(20\d{2})\b", header_text)]
+    max_yr = dt.date.today().year
+    yrs = [int(y) for y in re.findall(r"\b(20\d{2})\b", header_text) if 1990 <= int(y) <= max_yr]
     mons = re.findall(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\b", header_text)
     if yrs and mons:
         try:
             d = dt.datetime.strptime(f"{mons[-1]} {max(yrs)}", "%b %Y").date()
-            return _month_end(d.year, d.month)
+            cand = _month_end(d.year, d.month)
+            if cand <= dt.date.today():
+                return cand
         except ValueError:
             pass
     return dt.date.today().replace(day=1) - dt.timedelta(days=1)

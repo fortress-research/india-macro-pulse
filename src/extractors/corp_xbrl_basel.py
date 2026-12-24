@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 NSE_CORP_RESULTS_URL = "https://www.nseindia.com/api/corporates-financial-results"
 NSE_SHAREHOLDING_URL = "https://www.nseindia.com/api/corporate-share-holdings-master"
+NSE_ANNOUNCEMENTS_URL = "https://www.nseindia.com/api/corporate-announcements"
 
 # Default Nifty 50 constituent universe (cleanly extensible to Nifty 500 via `symbols` parameter)
 NIFTY_50_SYMBOLS: tuple[str, ...] = (
@@ -79,6 +80,14 @@ XBRL_TAG_MAP: dict[str, tuple[str, ...]] = {
     ),
     "cwip": (
         "CapitalWorkInProgress",
+    ),
+    "gnpa_pct": (
+        "PercentageOfGrossNpa",
+        "GrossNonPerformingAssetsPercentage",
+    ),
+    "cet1_pct": (
+        "CET1Ratio",
+        "CommonEquityTier1Ratio",
     ),
 }
 
@@ -233,10 +242,27 @@ def extract(
 
                 bucket = agg_by_quarter.setdefault(
                     obs_date,
-                    {"total_pat": 0.0, "core_rev": 0.0, "core_pat": 0.0, "core_ebitda": 0.0, "core_int": 0.0, "count": 0.0},
+                    {
+                        "total_pat": 0.0,
+                        "core_rev": 0.0,
+                        "core_pat": 0.0,
+                        "core_ebitda": 0.0,
+                        "core_int": 0.0,
+                        "count": 0.0,
+                        "gnpa_sum": 0.0,
+                        "gnpa_n": 0.0,
+                        "cet1_sum": 0.0,
+                        "cet1_n": 0.0,
+                    },
                 )
                 bucket["total_pat"] += metrics.get("pat", 0.0)
                 bucket["count"] += 1.0
+                if "gnpa_pct" in metrics and 0.0 < metrics["gnpa_pct"] < 40.0:
+                    bucket["gnpa_sum"] += metrics["gnpa_pct"]
+                    bucket["gnpa_n"] += 1.0
+                if "cet1_pct" in metrics and 4.0 < metrics["cet1_pct"] < 40.0:
+                    bucket["cet1_sum"] += metrics["cet1_pct"]
+                    bucket["cet1_n"] += 1.0
                 if is_core:
                     bucket["core_rev"] += metrics.get("revenue", 0.0)
                     bucket["core_pat"] += metrics.get("pat", 0.0)
@@ -270,6 +296,24 @@ def extract(
                     "series_id": "XBRL_CORE_ICR",
                     "obs_date": obs_date,
                     "value": round(vals["core_ebitda"] / vals["core_int"], 4),
+                    "base_year": "NA",
+                }
+            )
+        if vals["gnpa_n"] > 0:
+            records.append(
+                {
+                    "series_id": "BASEL_SYSTEM_GNPA_PCT",
+                    "obs_date": obs_date,
+                    "value": round(vals["gnpa_sum"] / vals["gnpa_n"], 2),
+                    "base_year": "NA",
+                }
+            )
+        if vals["cet1_n"] > 0:
+            records.append(
+                {
+                    "series_id": "BASEL_SYSTEM_CET1_PCT",
+                    "obs_date": obs_date,
+                    "value": round(vals["cet1_sum"] / vals["cet1_n"], 2),
                     "base_year": "NA",
                 }
             )
@@ -428,6 +472,71 @@ def extract(
                 }
             )
             logger.info("corp_xbrl_basel Shareholding Promoter %% -> %d quarterly rows", len(sh_records))
+
+        # Sub-feed 4: NSE Corporate Announcements Earnings Call Transcript PDFs -> Concall Diffusion (D9_10)
+        concall_scores: list[float] = []
+        concall_dates: list[dt.date] = []
+        concall_raw: list[dict[str, Any]] = []
+        for sym in core_symbols[:6]:
+            try:
+                r_ann = fetch_with_retry(
+                    NSE_ANNOUNCEMENTS_URL,
+                    params={"index": "equities", "symbol": sym},
+                    session=ann_session,
+                    timeout=20,
+                )
+                items = r_ann.json()
+                if not isinstance(items, list):
+                    continue
+                pdf_item = next(
+                    (
+                        a
+                        for a in items
+                        if any(
+                            k in str(a.get("desc", "") + " " + a.get("attchmntText", "")).lower()
+                            for k in ("transcript", "earnings call", "con. call", "conference call")
+                        )
+                        and str(a.get("attchmntFile", "")).lower().endswith(".pdf")
+                    ),
+                    None,
+                )
+                if not pdf_item:
+                    continue
+                pdf_url = str(pdf_item["attchmntFile"])
+                pdf_resp = fetch_with_retry(pdf_url, session=ann_session, timeout=25)
+                if pdf_resp.content[:4] != b"%PDF":
+                    continue
+                an_dt = _parse_nse_date(str(pdf_item.get("an_dt") or "")[:11]) or dt.date.today()
+                recs = parse_concall_transcript_pdf(pdf_resp.content, obs_date=an_dt)
+                net_rec = next((r for r in recs if r["series_id"] == "CONCALL_DIFFUSION_NET"), None)
+                if net_rec is not None:
+                    concall_scores.append(float(net_rec["value"]))
+                    concall_dates.append(an_dt)
+                    concall_raw.append({"symbol": sym, "date": an_dt.isoformat(), "url": pdf_url, "net": net_rec["value"]})
+                time.sleep(0.15)
+            except Exception as exc:
+                logger.debug("Concall PDF skipped for %s: %s", sym, exc)
+
+        if concall_scores:
+            obs_c = max(concall_dates)
+            avg_diff = round(sum(concall_scores) / len(concall_scores), 2)
+            bundles.append(
+                {
+                    "filename": f"nse_concall_diffusion_{obs_c.isoformat()}.json",
+                    "raw_bytes": json.dumps(concall_raw, ensure_ascii=False).encode("utf-8"),
+                    "native_freq": "Q",
+                    "records": [
+                        {
+                            "series_id": "CONCALL_DIFFUSION_NET",
+                            "obs_date": obs_c,
+                            "value": avg_diff,
+                            "base_year": "NA",
+                        }
+                    ],
+                    "source_url": NSE_ANNOUNCEMENTS_URL,
+                }
+            )
+            logger.info("corp_xbrl_basel Concall Diffusion (%s) -> %.2f from %d transcripts", obs_c.isoformat(), avg_diff, len(concall_scores))
     finally:
         ann_session.close()
 
