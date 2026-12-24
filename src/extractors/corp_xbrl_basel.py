@@ -47,6 +47,9 @@ NIFTY_50_SYMBOLS: tuple[str, ...] = (
     "TATACONSUM", "INDUSINDBK", "TRENT", "BEL", "SHRIRAMFIN",
 )
 
+BANK_SYMBOLS: tuple[str, ...] = (
+    "HDFCBANK", "ICICIBANK", "SBIN", "KOTAKBANK", "AXISBANK", "INDUSINDBK",
+)
 BFSI_SYMBOLS: frozenset[str] = frozenset({
     "HDFCBANK", "ICICIBANK", "SBIN", "BAJFINANCE", "KOTAKBANK", "AXISBANK",
     "SBILIFE", "HDFCLIFE", "BAJAJFINSV", "INDUSINDBK", "SHRIRAMFIN",
@@ -205,9 +208,12 @@ def extract(
             if not isinstance(filings, list) or not filings:
                 continue
 
-            # Prefer Consolidated filings with valid XBRL XML links, deduplicated by toDate
-            cons = [f for f in filings if str(f.get("consolidated", "")).lower() == "consolidated" and f.get("xbrl")]
-            pool = cons if cons else [f for f in filings if f.get("xbrl")]
+            # Banks report RBI-mandated GNPA % & CET1 % on Standalone XBRL filings; non-banks use Consolidated
+            if sym in BANK_SYMBOLS:
+                pref = [f for f in filings if str(f.get("consolidated", "")).lower() != "consolidated" and f.get("xbrl")]
+            else:
+                pref = [f for f in filings if str(f.get("consolidated", "")).lower() == "consolidated" and f.get("xbrl")]
+            pool = pref if pref else [f for f in filings if f.get("xbrl")]
             seen_dates: set[dt.date] = set()
             selected: list[tuple[dt.date, str]] = []
             for f in pool:
@@ -257,12 +263,16 @@ def extract(
                 )
                 bucket["total_pat"] += metrics.get("pat", 0.0)
                 bucket["count"] += 1.0
-                if "gnpa_pct" in metrics and 0.0 < metrics["gnpa_pct"] < 40.0:
-                    bucket["gnpa_sum"] += metrics["gnpa_pct"]
-                    bucket["gnpa_n"] += 1.0
-                if "cet1_pct" in metrics and 4.0 < metrics["cet1_pct"] < 40.0:
-                    bucket["cet1_sum"] += metrics["cet1_pct"]
-                    bucket["cet1_n"] += 1.0
+                if "gnpa_pct" in metrics and metrics["gnpa_pct"] > 0:
+                    g_val = metrics["gnpa_pct"] * 100.0 if metrics["gnpa_pct"] < 1.0 else metrics["gnpa_pct"]
+                    if 0.1 < g_val < 40.0:
+                        bucket["gnpa_sum"] += g_val
+                        bucket["gnpa_n"] += 1.0
+                if "cet1_pct" in metrics and metrics["cet1_pct"] > 0:
+                    c_val = metrics["cet1_pct"] * 100.0 if metrics["cet1_pct"] < 1.0 else metrics["cet1_pct"]
+                    if 4.0 < c_val < 40.0:
+                        bucket["cet1_sum"] += c_val
+                        bucket["cet1_n"] += 1.0
                 if is_core:
                     bucket["core_rev"] += metrics.get("revenue", 0.0)
                     bucket["core_pat"] += metrics.get("pat", 0.0)

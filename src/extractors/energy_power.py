@@ -130,7 +130,7 @@ def parse_posoco_psp_pdf(raw_bytes: bytes, *, obs_date: dt.date | None = None) -
 
 
 def parse_ppac_flash_pdf(raw_bytes: bytes, *, obs_date: dt.date | None = None) -> list[ObservationRecord]:
-    """Extract Diesel (HSD), Petrol (MS), and Bitumen consumption from PPAC Flash Report PDF."""
+    """Extract multi-year Diesel (HSD), Petrol (MS), ATF, and Bitumen consumption from PPAC Flash Report PDF."""
     text_chunks: list[str] = []
     with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
         for page in pdf.pages[:6]:
@@ -138,13 +138,21 @@ def parse_ppac_flash_pdf(raw_bytes: bytes, *, obs_date: dt.date | None = None) -
     full_text = "\n".join(text_chunks)
 
     if obs_date is None:
-        m_mon = re.search(
+        m_short = re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2})\b", full_text, re.I)
+        m_long = re.search(
             r"(January|February|March|April|May|June|July|August|September|October|November|December)\s*,?\s*(20\d{2})",
             full_text,
             re.I,
         )
-        if m_mon:
-            d = dt.datetime.strptime(f"{m_mon.group(1)} {m_mon.group(2)}", "%B %Y").date()
+        if m_short:
+            d = dt.datetime.strptime(f"{m_short.group(1)} 20{m_short.group(2)}", "%b %Y").date()
+            obs_date = (
+                dt.date(d.year, 12, 31)
+                if d.month == 12
+                else dt.date(d.year, d.month + 1, 1) - dt.timedelta(days=1)
+            )
+        elif m_long:
+            d = dt.datetime.strptime(f"{m_long.group(1)} {m_long.group(2)}", "%B %Y").date()
             obs_date = (
                 dt.date(d.year, 12, 31)
                 if d.month == 12
@@ -153,18 +161,26 @@ def parse_ppac_flash_pdf(raw_bytes: bytes, *, obs_date: dt.date | None = None) -
         else:
             obs_date = dt.date.today()
 
+    def _shift_year(d: dt.date, delta: int) -> dt.date:
+        yr = d.year + delta
+        return dt.date(yr, 12, 31) if d.month == 12 else dt.date(yr, d.month + 1, 1) - dt.timedelta(days=1)
+
     records: list[ObservationRecord] = []
+    # Row format: "Diesel 8,281.4 8,556.5 8,166.0 ..." -> [CurrYr, PrevYr, Prev2Yr]
     patterns = [
-        ("PPAC_DIESEL_CONSUMPTION_TMT", r"(?:HSD|Diesel)\s+[\d.,]+\s+([\d,]+(?:\.\d+)?)"),
-        ("PPAC_PETROL_CONSUMPTION_TMT", r"(?:MS|Petrol)\s+[\d.,]+\s+([\d,]+(?:\.\d+)?)"),
-        ("PPAC_BITUMEN_CONSUMPTION_TMT", r"Bitumen\s+[\d.,]+\s+([\d,]+(?:\.\d+)?)"),
+        ("PPAC_DIESEL_CONSUMPTION_TMT", r"(?:HSD|Diesel)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)"),
+        ("PPAC_PETROL_CONSUMPTION_TMT", r"(?:MS|Petrol)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)"),
+        ("PPAC_BITUMEN_CONSUMPTION_TMT", r"Bitumen\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)"),
     ]
     for s_id, pat in patterns:
         m = re.search(pat, full_text, re.I)
         if m:
-            val = _parse_float(m.group(1))
-            if val is not None:
-                records.append({"series_id": s_id, "obs_date": obs_date, "value": val, "base_year": "NA"})
+            for offset, grp_idx in ((0, 1), (-1, 2), (-2, 3)):
+                val = _parse_float(m.group(grp_idx))
+                if val is not None:
+                    records.append(
+                        {"series_id": s_id, "obs_date": _shift_year(obs_date, offset), "value": val, "base_year": "NA"}
+                    )
     return records
 
 
