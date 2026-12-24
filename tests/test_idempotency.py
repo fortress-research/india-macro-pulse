@@ -229,16 +229,12 @@ def test_landing_27_history_depth() -> None:
     if not LIVE_DB_PATH.exists():
         pytest.skip("Live data/macro.duckdb not yet populated")
 
-    # Series currently sourced from single-month RBI Bulletin / live daily block-deal snapshot
-    # (will accumulate history on daily/monthly runs or multi-bulletin archive expansion)
+    # Series currently sourced from single-month/quarterly releases or live daily snapshots
+    # (accumulating history on each scheduled run)
     single_release_allowlist = {
+        "D2_01_VAHAN_RETAIL_AUTO",
         "D2_02_RURAL_WAGES_MGNREGA",
-        "D4_02_DURABLE_LIQUIDITY_NDTL",
-        "D5_01_SCB_CREDIT_DEPOSIT_CD",
-        "D5_02_SECTORAL_CREDIT_REAL_MFG",
         "D5_05_CORP_BOND_SPREADS",
-        "D6_01_CENTRAL_CAPEX_IEBR",
-        "D6_03_FISCAL_DEFICIT_CAPEX_REVEX",
         "D6_06_NET_DOMESTIC_GST_STATE",
         "D7_03_EXTERNAL_SOLVENCY_COMPOSITE",
         "D8_08_NET_SECONDARY_BID",

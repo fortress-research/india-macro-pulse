@@ -24,6 +24,7 @@ from typing import Any
 
 import openpyxl
 import pandas as pd
+import pdfplumber
 import urllib3
 
 from src.extractors.base import (
@@ -242,8 +243,78 @@ def _extract_ipa_ports(session: Any) -> ExtractorBundle:
     }
 
 
+PPAC_SALES_URL = "https://ppac.gov.in/consumption/sales-of-petroleum-products"
+
+
+def _extract_ppac_retail_auto_pdf(session: Any) -> ExtractorBundle:
+    """
+    Extract official monthly Retail 2W & PV registrations from PPAC's Industry Consumption Review
+    PDF (Ministry of Petroleum & Natural Gas — Tables 2 & 3, FADA/Vahan retail auto data).
+    """
+    page_resp = fetch_with_retry(PPAC_SALES_URL, session=session, timeout=25)
+    icr_links = re.findall(r'href=["\']([^"\']*ICR_[^"\']+\.pdf)["\']', page_resp.text, re.I)
+    if not icr_links:
+        raise ValueError("PPAC sales page did not list an Industry Consumption Review (ICR) PDF")
+    pdf_url = icr_links[0] if icr_links[0].startswith("http") else f"https://ppac.gov.in/{icr_links[0].lstrip('/')}"
+    pdf_resp = fetch_with_retry(pdf_url, session=session, timeout=35)
+    if pdf_resp.content[:4] != b"%PDF":
+        raise ValueError(f"PPAC ICR link did not return a valid PDF: {pdf_url}")
+
+    full_text = ""
+    with pdfplumber.open(io.BytesIO(pdf_resp.content)) as pdf:
+        for pg in pdf.pages[9:14]:
+            full_text += "\n" + (pg.extract_text() or "")
+
+    # Determine month & year from "October 2026"
+    m_dt = re.search(
+        r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})",
+        full_text,
+        re.I,
+    )
+    if not m_dt:
+        raise ValueError("PPAC ICR PDF missing reporting month/year on Retail Auto pages")
+    d0 = dt.datetime.strptime(f"{m_dt.group(1)} {m_dt.group(2)}", "%B %Y").date()
+    obs_date = dt.date(d0.year, 12, 31) if d0.month == 12 else dt.date(d0.year, d0.month + 1, 1) - dt.timedelta(days=1)
+    prev_yr = obs_date.year - 1
+    prev_date = dt.date(prev_yr, 12, 31) if obs_date.month == 12 else dt.date(prev_yr, obs_date.month + 1, 1) - dt.timedelta(days=1)
+
+    records: list[ObservationRecord] = []
+    # Table-2: "Total PV 592,032 507,768 -14.2%" -> [PrevYr, CurrYr]
+    m_pv = re.search(r"Total\s+PV\s+([\d,]+)\s+([\d,]+)", full_text, re.I)
+    if m_pv:
+        pv_prev = _parse_float(m_pv.group(1))
+        pv_curr = _parse_float(m_pv.group(2))
+        if pv_prev is not None:
+            records.append({"series_id": "VAHAN_PV_REGISTRATIONS", "obs_date": prev_date, "value": pv_prev, "base_year": "NA"})
+        if pv_curr is not None:
+            records.append({"series_id": "VAHAN_PV_REGISTRATIONS", "obs_date": obs_date, "value": pv_curr, "base_year": "NA"})
+
+    # Two-Wheeler Sales prose: "Two-wheeler sales in October 2026 with a volume ... of 23.22 lacs ... volume of 32.34 lacs during October 2025"
+    m_2w_curr = re.search(r"Two-wheeler\s+sales[\s\S]{0,120}?of\s+([\d.]+)\s+lac", full_text, re.I)
+    m_2w_prev = re.search(r"over\s+volume\s+of\s+([\d.]+)\s+lac", full_text, re.I)
+    if m_2w_curr:
+        v_curr = _parse_float(m_2w_curr.group(1))
+        if v_curr is not None:
+            records.append({"series_id": "VAHAN_2W_REGISTRATIONS", "obs_date": obs_date, "value": round(v_curr * 100_000.0, 0), "base_year": "NA"})
+    if m_2w_prev:
+        v_prev = _parse_float(m_2w_prev.group(1))
+        if v_prev is not None:
+            records.append({"series_id": "VAHAN_2W_REGISTRATIONS", "obs_date": prev_date, "value": round(v_prev * 100_000.0, 0), "base_year": "NA"})
+
+    if not records:
+        raise ValueError("PPAC ICR PDF parsed zero Retail 2W/PV registration figures")
+    logger.info("PPAC ICR Retail Auto (%s) -> %d rows", obs_date.isoformat(), len(records))
+    return {
+        "filename": f"ppac_icr_retail_auto_{obs_date.isoformat()}.pdf",
+        "raw_bytes": pdf_resp.content,
+        "native_freq": "M",
+        "records": records,
+        "source_url": pdf_url,
+    }
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Run RBI Payment System Indicators (UPI/FASTag/NACH), MoRTH Vahan, and IPA Ports."""
+    """Run RBI Payment System Indicators (UPI/FASTag/NACH), PPAC Retail Auto PDF, MoRTH Vahan, and IPA Ports."""
     session = build_session()
     session.verify = False
     bundles: list[ExtractorBundle] = []
@@ -252,6 +323,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
     try:
         tasks = [
             ("RBI Payment System Indicators (UPI/FASTag/NACH)", lambda: _extract_rbi_psi(session, mode=mode)),
+            ("PPAC Retail Auto Registrations (ICR PDF)", lambda: _extract_ppac_retail_auto_pdf(session)),
             ("MoRTH Vahan (Playwright)", _extract_vahan_playwright),
             ("IPA Ports", lambda: _extract_ipa_ports(session)),
         ]

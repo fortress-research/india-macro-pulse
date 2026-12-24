@@ -100,7 +100,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D5_07_NACH_RETURN_RATES": IndicatorSpec("level", "NPCI_NACH_VAL"),
     "D5_08_BANK_ASSET_QUALITY_GNPA": IndicatorSpec("level", "BASEL_SYSTEM_GNPA_PCT"),
     "D5_09_CET1_HEADROOM": IndicatorSpec("level", "BASEL_SYSTEM_CET1_PCT"),
-    "D5_10_BASEL_SECTOR_EXPOSURE": IndicatorSpec("level", "BASEL_SECTOR_EXPOSURE_PCT"),
+    "D5_10_BASEL_SECTOR_EXPOSURE": IndicatorSpec("ratio", "RBI_CREDIT_MANUFACTURING", "RBI_NON_FOOD_CREDIT_CR", scale=100.0),
     # Domain 6: Fiscal & Government
     "D6_01_CENTRAL_CAPEX_IEBR": IndicatorSpec("level", "CGA_CENTRAL_CAPEX_PCT_BE"),
     "D6_02_MINISTRY_CAPEX": IndicatorSpec("level", "CGA_CENTRAL_CAPEX_CR"),
