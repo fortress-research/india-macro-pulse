@@ -1051,10 +1051,25 @@
       return ordinal(p);
     }
 
-    function fmtAgeText(obsShort, ageDays) {
+    function fmtAgeText(obsShort, ageDays, obsIso = null) {
       if (!obsShort || obsShort === '—') return 'No print';
-      if (ageDays === null || ageDays === undefined || !Number.isFinite(Number(ageDays))) return obsShort;
-      const d = Math.max(0, Math.round(Number(ageDays)));
+      let d = null;
+      if (obsIso && /^\d{4}-\d{2}-\d{2}/.test(String(obsIso))) {
+        const dt = new Date(String(obsIso).slice(0, 10) + 'T00:00:00');
+        const now = new Date();
+        const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        if (!Number.isNaN(dt.getTime())) d = Math.max(0, Math.round((today0 - dt) / 86400000));
+      } else if (/^\d{2}\s+[A-Za-z]{3}\s+\d{2}$/.test(String(obsShort).trim())) {
+        const parts = String(obsShort).trim().split(/\s+/);
+        const dt = new Date(`${parts[0]} ${parts[1]} 20${parts[2]} 00:00:00`);
+        const now = new Date();
+        const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        if (!Number.isNaN(dt.getTime())) d = Math.max(0, Math.round((today0 - dt) / 86400000));
+      }
+      if (d === null && ageDays !== null && ageDays !== undefined && Number.isFinite(Number(ageDays))) {
+        d = Math.max(0, Math.round(Number(ageDays)));
+      }
+      if (d === null) return obsShort;
       return `${obsShort} · ${d === 0 ? 'today' : d + 'd ago'}`;
     }
 
