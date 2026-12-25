@@ -1625,30 +1625,36 @@
       }
     }
 
+    function openDomainWeightsStudio(slug) {
+      state.activeDomain = slug;
+      switchPage('domains');
+      setTimeout(() => {
+        const el = document.getElementById('weightedStudioAnchor');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+    }
+
     function renderHomeAll9SummaryMatrix() {
       const tbl = document.getElementById('homeAll9SummaryTable');
       if (!tbl) return;
       const allComp = DOM_INDEXES.catalog.map(d => computeDomainSeries(d.slug));
       tbl.innerHTML = `
-        <thead><tr><th>Macro Domain</th><th>Regime</th><th class="num">Index (0–100)</th><th class="num">3M Δ</th><th class="num">1Y Δ</th><th class="num">Top-3 Proxy</th><th class="num">Live Inds</th><th>Weights</th></tr></thead>
+        <thead><tr><th>Macro Domain</th><th class="num">Index (0–100)</th><th class="num">3M Δ</th><th class="num">1Y Δ</th><th class="num">Live Inds</th><th>Weights</th></tr></thead>
         <tbody>${allComp.map(x => `
           <tr style="cursor:pointer;" onclick="openDomainInStudio('${esc(x.cat.slug)}')">
             <td style="font-weight:600;">${esc(x.cat.domain)}</td>
-            <td><span class="chip ${x.regime.cls}">${esc(x.regime.label)}</span></td>
             <td class="num" style="font-weight:700;">${x.cur !== null ? x.cur.toFixed(1) : '—'}</td>
-            <td class="num ${x.d3m >= 0 ? 'pos' : 'neg'}">${x.d3m >= 0 ? '▲ +' : '▼ '}${x.d3m.toFixed(1)}</td>
-            <td class="num ${x.d1y >= 0 ? 'pos' : 'neg'}">${x.d1y >= 0 ? '▲ +' : '▼ '}${x.d1y.toFixed(1)}</td>
-            <td class="num">${x.top3Cur !== null ? x.top3Cur.toFixed(1) : '—'}</td>
+            <td class="num ${x.d3m >= 0 ? 'trend-up' : 'trend-down'}">${x.d3m >= 0 ? '▲ +' : '▼ '}${x.d3m.toFixed(1)}</td>
+            <td class="num ${x.d1y >= 0 ? 'trend-up' : 'trend-down'}">${x.d1y >= 0 ? '▲ +' : '▼ '}${x.d1y.toFixed(1)}</td>
             <td class="num">${x.liveCount}/${x.totalCount}</td>
-            <td><span class="chip ${x.custom ? 'chip-pos' : 'chip-outline'}" style="font-size:11px;">${x.custom ? 'Custom' : 'Default'}</span></td>
+            <td><button class="btn xs ${x.custom ? 'primary' : ''}" onclick="event.stopPropagation(); openDomainWeightsStudio('${esc(x.cat.slug)}')" title="Jump directly to weight studio for ${esc(x.cat.short_name)}">⚙ ${x.custom ? 'Custom' : 'Default'}</button></td>
           </tr>`).join('')}</tbody>`;
       TABLE_DATA['all9'] = {
-        headers: ['Macro Domain', 'Regime', 'Index (0-100)', '3M Δ', '1Y Δ', 'Top-3 Proxy', 'Live Inds', 'Weights'],
+        headers: ['Macro Domain', 'Index (0-100)', '3M Δ', '1Y Δ', 'Live Inds', 'Weights'],
         rows: allComp.map(x => [
-          x.cat.domain, x.regime.label, x.cur !== null ? x.cur.toFixed(1) : '—',
+          x.cat.domain, x.cur !== null ? x.cur.toFixed(1) : '—',
           (x.d3m >= 0 ? '+' : '') + x.d3m.toFixed(1), (x.d1y >= 0 ? '+' : '') + x.d1y.toFixed(1),
-          x.top3Cur !== null ? x.top3Cur.toFixed(1) : '—', `${x.liveCount}/${x.totalCount}`,
-          x.custom ? 'Custom' : 'Default'
+          `${x.liveCount}/${x.totalCount}`, x.custom ? 'Custom' : 'Default'
         ])
       };
     }
