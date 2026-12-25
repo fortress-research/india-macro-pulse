@@ -371,14 +371,100 @@ def _extract_iip(session: Any) -> ExtractorBundle:
     }
 
 
+def _extract_plfs(session: Any) -> ExtractorBundle:
+    """
+    Fetch Quarterly PLFS Urban Worker Population Ratio (WPR, age 15+, All India, Persons)
+    from the official MoSPI eSankhyiki PLFS API for D1_10_FORMAL_HIRING.
+    """
+    endpoint = f"{MOSPI_BASE}/plfs/getData"
+    raw_all = _fetch_paginated_json(
+        session,
+        endpoint,
+        {
+            "indicator_code": 2,  # Worker Population Ratio (WPR %)
+            "frequency_code": 2,  # Quarterly
+            "state_code": 99,  # All India
+            "gender_code": 3,  # Person (All)
+            "sector_code": 2,  # Urban
+        },
+        page_size=200,
+        max_pages=10,
+    )
+
+    q_end_map = {
+        "jan-mar": (3, 31),
+        "apr-jun": (6, 30),
+        "jul-sep": (9, 30),
+        "oct-dec": (12, 31),
+    }
+    by_date: dict[str, float] = {}
+    for row in raw_all:
+        q_raw = str(row.get("quarter") or "").strip().lower().replace(" ", "")
+        y_raw = str(row.get("year") or "").strip()
+        val = _parse_float(row.get("value"))
+        if not q_raw or not y_raw or val is None:
+            continue
+
+        # Filter strictly to "15 years and above" working-age cohort
+        age_str = str(row.get("AgeGroup") or row.get("age_group") or "").strip().lower()
+        if age_str and "above" not in age_str:
+            continue
+
+        mm_dd = None
+        for k, v in q_end_map.items():
+            if k in q_raw:
+                mm_dd = v
+                break
+        if not mm_dd:
+            continue
+
+        cal_year: int | None = None
+        if "-" in y_raw:
+            parts = y_raw.split("-")
+            if parts[0].isdigit():
+                y0 = int(parts[0])
+                cal_year = y0 if mm_dd[0] >= 7 else y0 + 1
+        elif y_raw.isdigit():
+            cal_year = int(y_raw)
+        if not cal_year:
+            continue
+
+        obs_date = f"{cal_year:04d}-{mm_dd[0]:02d}-{mm_dd[1]:02d}"
+        # Keep the 15+ / higher WPR figure if multiple age buckets appear for the same quarter
+        if obs_date not in by_date or val > by_date[obs_date]:
+            by_date[obs_date] = val
+
+    records: list[ObservationRecord] = [
+        {
+            "series_id": "MOSPI_PLFS_URBAN_WPR_PCT",
+            "obs_date": obs_d,
+            "value": val,
+        }
+        for obs_d, val in sorted(by_date.items())
+    ]
+
+    if not records:
+        raise ValueError("MoSPI PLFS API returned zero parseable quarterly WPR observations")
+
+    raw_bytes = json.dumps({"count": len(raw_all), "data": raw_all}, ensure_ascii=False).encode("utf-8")
+    return {
+        "filename": "mospi_plfs_quarterly_wpr.json",
+        "raw_bytes": raw_bytes,
+        "native_freq": "Q",
+        "records": records,
+        "source_url": endpoint,
+    }
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Fetch full available history from MoSPI eSankhyiki API for NAS (GDP/GVA), CPI, and IIP."""
+    """Fetch full available history from MoSPI eSankhyiki API for NAS (GDP/GVA), CPI, IIP, and PLFS."""
     session = build_session({"Accept": "application/json"})
     try:
         bundles = [
             _extract_nas(session),
             _extract_cpi(session, mode=mode),
             _extract_iip(session),
+            _extract_plfs(session),
         ]
         for b in bundles:
             logger.info("MoSPI %s -> %d rows", b["filename"], len(b["records"]))

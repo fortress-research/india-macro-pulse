@@ -50,7 +50,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D1_07_FREIGHT_PULSE": IndicatorSpec("level", "NPCI_FASTAG_VOL"),
     "D1_08_CAP_GOODS_IMPORTS": IndicatorSpec("level", "MOCI_IMPORTS_HS84_USD_MN"),
     "D1_09_DIESEL_BITUMEN": IndicatorSpec("level", "PPAC_DIESEL_CONSUMPTION_TMT"),
-    "D1_10_FORMAL_HIRING": IndicatorSpec("level", "EPFO_NET_PAYROLL_LAKHS"),
+    "D1_10_FORMAL_HIRING": IndicatorSpec("level", "MOSPI_PLFS_URBAN_WPR_PCT"),
     # Domain 2: Consumption & Household
     "D2_01_VAHAN_RETAIL_AUTO": IndicatorSpec("level", "VAHAN_2W_REGISTRATIONS"),
     "D2_02_RURAL_WAGES_MGNREGA": IndicatorSpec("level", "LABOUR_CPI_AL_YOY", target_base_a="2019"),
@@ -120,7 +120,7 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D7_05_REER_NEER_CNYINR": IndicatorSpec("ratio", "FRED_DEXINUS", "FRED_DEXCHUS"),
     "D7_06_INDIAN_CRUDE_INR": IndicatorSpec("level", "FRED_DCOILBRENTEU"),
     "D7_07_FDI_GROSS_NET_OUTWARD": IndicatorSpec("level", "DPIIT_FDI_GROSS_INFLOWS_USD_MN"),
-    "D7_08_CHINA_DUMPING_DGTR": IndicatorSpec("level", "DGTR_ACTIVE_CASES_CHINA"),
+    "D7_08_CHINA_DUMPING_DGTR": IndicatorSpec("level", "MOCI_CHINA_IMPORT_SHARE_PCT"),
     "D7_09_ECB_SHORT_TERM_DEBT": IndicatorSpec("level", "RBI_ECB_REGISTRATIONS_USD_MN"),
     "D7_10_GLOBAL_DEMAND_FREIGHT": IndicatorSpec("level", "FRED_DTWEXBGS"),
     # Domain 8: Capital Flows & Market Plumbing

@@ -38,6 +38,7 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
 
 TRADESTAT_URL = "https://tradestat.commerce.gov.in/eidb/commodity_wise_import"
+TRADESTAT_CHINA_URL = "https://tradestat.commerce.gov.in/eidb/country_wise_import"
 RBI_BULLETIN_URL = "https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx"
 DGTR_NOTIF_URL = "https://www.dgtr.gov.in/anti-dumping-cases"
 
@@ -151,6 +152,68 @@ def _extract_tradestat(session: Any, *, mode: str = "daily") -> list[ExtractorBu
             logger.warning("Skipping TradeStat FY %s: %s", yr, exc)
     if not bundles:
         raise ValueError("MoCI TradeStat returned zero parseable FY tables")
+    return bundles
+
+
+def _extract_tradestat_china_imports(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """Fetch official MoCI TradeStat Country-wise Imports from China P RP (US$ Mn & % Share of Total Imports)."""
+    get_resp = fetch_with_retry(TRADESTAT_CHINA_URL, session=session, timeout=25)
+    m_tok = re.search(r'name="_token"\s+value="([^"]+)"', get_resp.text)
+    if not m_tok:
+        raise ValueError("MoCI TradeStat Country-wise Import form missing CSRF _token")
+
+    years = list(dict.fromkeys(re.findall(r'<option[^>]*value="(20\d{2})"[^>]*>\s*20\d{2}-20\d{2}', get_resp.text)))
+    target_years = years[:6] if mode == "backfill" and years else ([years[0]] if years else [str(dt.date.today().year - 1)])
+
+    bundles: list[ExtractorBundle] = []
+    token = m_tok.group(1)
+    for yr in target_years:
+        form_data = {
+            "_token": token,
+            "ddYearddCountryimp": yr,
+            "ddCountryimp": "77",  # CHINA P RP
+            "ddReportValCountryimp": "2",  # US $ Million
+        }
+        try:
+            post_resp = session.post(TRADESTAT_CHINA_URL, data=form_data, timeout=35)
+            post_resp.raise_for_status()
+            m_next = re.search(r'name="_token"\s+value="([^"]+)"', post_resp.text)
+            if m_next:
+                token = m_next.group(1)
+            tables = pd.read_html(io.StringIO(post_resp.text), flavor="lxml")
+            if not tables:
+                continue
+            df = tables[0]
+            china_row = df[df.astype(str).apply(lambda r: r.str.contains("CHINA", case=False, na=False)).any(axis=1)]
+            if china_row.empty:
+                continue
+            r0 = china_row.iloc[0]
+            fy_end = dt.date(int(yr) + 1, 3, 31)
+            obs_date = fy_end if dt.date.today() >= fy_end else (dt.date.today().replace(day=1) - dt.timedelta(days=1))
+            # Columns: [S.No., Country, PrevFY_Val, PrevFY_%Share, CurrFY_Val, CurrFY_%Share, %Growth]
+            curr_val = _parse_float(r0.iloc[4]) if len(r0) > 4 else None
+            curr_share = _parse_float(r0.iloc[5]) if len(r0) > 5 else None
+            records: list[ObservationRecord] = []
+            if curr_val is not None:
+                records.append({"series_id": "MOCI_CHINA_IMPORTS_USD_MN", "obs_date": obs_date, "value": round(curr_val, 2), "base_year": "NA"})
+            if curr_share is not None:
+                records.append({"series_id": "MOCI_CHINA_IMPORT_SHARE_PCT", "obs_date": obs_date, "value": round(curr_share, 2), "base_year": "NA"})
+            if records:
+                logger.info("MoCI TradeStat China Imports (FY %s) -> %d rows", yr, len(records))
+                bundles.append(
+                    {
+                        "filename": f"moci_tradestat_china_{yr}.html",
+                        "raw_bytes": post_resp.content,
+                        "native_freq": "A",
+                        "records": records,
+                        "source_url": TRADESTAT_CHINA_URL,
+                    }
+                )
+        except Exception as exc:
+            logger.warning("Skipping TradeStat China FY %s: %s", yr, exc)
+
+    if not bundles:
+        raise ValueError("MoCI TradeStat China Imports returned zero parseable FY tables")
     return bundles
 
 
@@ -335,6 +398,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
 
         tasks = [
             ("MoCI TradeStat", lambda: _extract_tradestat(session, mode=mode)),
+            ("MoCI TradeStat China Imports", lambda: _extract_tradestat_china_imports(session, mode=mode)),
             ("RBI Bulletin T32 Foreign Trade", lambda: [_extract_rbi_trade_t32(session, bulletin_html)]),
             ("RBI Bulletin T35 FDI", lambda: [_extract_rbi_fdi_t35(session, bulletin_html)]),
             ("DGTR Duty Pipeline", lambda: [_extract_dgtr_pipeline(session)]),

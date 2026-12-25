@@ -155,15 +155,15 @@ indicators:
     excel_row: 11
     domain: "1. Growth, Activity & Capex"
     name: "Formal hiring pulse"
-    construction_logic: "EPFO net payroll + Naukri JobSpeak by industry (IT vs non-IT)"
-    extractor_module: "infra_rera_cra"
-    primary_source: "EPFO Provisional Payroll + Naukri JobSpeak (optional)"
-    source_format: "PDF/XLSX + Manual"
-    native_freq: "M"
-    release_schedule: "20th of M+2 (EPFO)"
-    expected_lag_days: 55
-    difficulty_rating: "Hard"
-    compliance_status: "HYBRID_LEAD_APPROVAL_JOBSPEAK"
+    construction_logic: "MoSPI PLFS Quarterly Urban Worker Population Ratio (WPR %, age 15+, All India)"
+    extractor_module: "mospi_api"
+    primary_source: "MoSPI eSankhyiki PLFS Quarterly Bulletin (Urban WPR)"
+    source_format: "JSON API"
+    native_freq: "Q"
+    release_schedule: "Quarterly (T+60d)"
+    expected_lag_days: 95
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
     base_year_sensitive: false
     is_landing_3_per_domain: false
     is_landing_top_kpi: false
@@ -1083,14 +1083,14 @@ indicators:
     excel_row: 69
     domain: "7. External Sector & Currency"
     name: "China import unit values + DGTR duty pipeline"
-    construction_logic: "Unit values falling over 15% with volume up over 20% means dumping"
+    construction_logic: "MoCI TradeStat China merchandise import share (% of total imports) & USD value"
     extractor_module: "trade_moci_dgtr"
-    primary_source: "MoCI 8-Digit TradeStat (China) + DGTR/MoF Gazette Notifications"
-    source_format: "HTML/PDF"
-    native_freq: "M"
-    release_schedule: "Monthly (TradeStat); Rolling (DGTR)"
-    expected_lag_days: 40
-    difficulty_rating: "Hard"
+    primary_source: "MoCI / DGCIS TradeStat (Country-wise China Imports)"
+    source_format: "HTML"
+    native_freq: "A/M"
+    release_schedule: "Monthly/Annual (TradeStat)"
+    expected_lag_days: 45
+    difficulty_rating: "Medium"
     compliance_status: "FREE_PRIMARY"
     base_year_sensitive: false
     is_landing_3_per_domain: false
