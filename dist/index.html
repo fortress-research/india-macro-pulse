@@ -661,22 +661,6 @@
         </div>
         <div class="kpi-strip-grid" id="landingKpiStrip"></div>
 
-        <!-- Section 1: 9 Separate Weighted Domain Indexes (3x3 Grid) -->
-        <div class="section-bar">
-          <h2 class="section-title">Macro pulse by domain — 9 weighted composite indexes</h2>
-          <div class="section-bar-right">
-            <div class="seg" id="domainFilterCtrl" role="tablist" aria-label="Filter domains by regime">
-              <button class="seg-btn active" role="tab" aria-selected="true" data-df="all">All (9)</button>
-              <button class="seg-btn" role="tab" aria-selected="false" data-df="constructive">Constructive</button>
-              <button class="seg-btn" role="tab" aria-selected="false" data-df="neutral">Neutral / Mixed</button>
-              <button class="seg-btn" role="tab" aria-selected="false" data-df="watch">Watch / Tight</button>
-            </div>
-            <a href="#homeSummaryMatrixSection" class="anchor-link">Summary matrix ↓</a>
-            <button class="btn primary" onclick="switchPage('domains')">Open weight studio →</button>
-          </div>
-        </div>
-        <div class="domain-grid-9" id="homeDomainGrid9"></div>
-
         <!-- Section 2: All 9 Macro Domain Indexes — Summary Matrix -->
         <article class="card layer-1" id="homeSummaryMatrixSection" style="margin-bottom:22px; scroll-margin-top:76px;">
           <div class="chart-head">
@@ -1671,7 +1655,6 @@
 
     function renderHome() {
       renderLandingKpis();
-      renderHomeDomains9();
       renderHomeAll9SummaryMatrix();
     }
 
@@ -1982,7 +1965,7 @@
         rafWeightUpdate = true;
         requestAnimationFrame(() => {
           rafWeightUpdate = false;
-          if (state.page === 'home') { renderHomeDomains9(); renderHomeAll9SummaryMatrix(); }
+          if (state.page === 'home') { renderHomeAll9SummaryMatrix(); }
           if (state.page === 'domains') renderDomainStudio();
           if (document.getElementById('domainWeightsDrawer').classList.contains('open')) renderDomainWeightsDrawer();
         });
@@ -2003,7 +1986,7 @@
         if (t3.length === 3) domainWeights[slug][t3[0].indicator_id] = 34;
       }
       saveDomainWeights();
-      if (state.page === 'home') { renderHomeDomains9(); renderHomeAll9SummaryMatrix(); }
+      if (state.page === 'home') { renderHomeAll9SummaryMatrix(); }
       if (state.page === 'domains') renderDomainStudio();
       if (document.getElementById('domainWeightsDrawer').classList.contains('open')) renderDomainWeightsDrawer();
       showToast(`Applied ${mode} weights to ${cat.short_name}`);
@@ -2023,7 +2006,7 @@
         }
       });
       saveDomainWeights();
-      if (state.page === 'home') { renderHomeDomains9(); renderHomeAll9SummaryMatrix(); }
+      if (state.page === 'home') { renderHomeAll9SummaryMatrix(); }
       if (state.page === 'domains') renderDomainStudio();
       if (document.getElementById('domainWeightsDrawer').classList.contains('open')) renderDomainWeightsDrawer();
       showToast('Normalized domain weights to 100%');
