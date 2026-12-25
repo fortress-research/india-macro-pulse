@@ -552,6 +552,11 @@
       background: var(--bg-subtle); border-bottom: 1px solid var(--border); white-space: nowrap;
     }
     .data-table td { padding: 9px 10px; border-bottom: 1px solid var(--border-quiet); color: var(--text-primary); vertical-align: middle; }
+    .data-table th.num, .data-table td.num { text-align: right; }
+    .data-table td.trend-up { color: #15803d; }
+    .data-table td.trend-down { color: #dc2626; }
+    [data-theme="dark"] .data-table td.trend-up { color: #4ade80; }
+    [data-theme="dark"] .data-table td.trend-down { color: #f87171; }
     .data-table tr:hover td { background: var(--bg-subtle); }
     .table-scroll { width: 100%; overflow-x: auto; }
     .rationale-cell { max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
