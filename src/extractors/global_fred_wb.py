@@ -26,7 +26,14 @@ from typing import Any
 
 import openpyxl
 
-from src.extractors.base import ExtractorBundle, ObservationRecord, build_session, fetch_with_retry
+from src.extractors.base import (
+    ExtractorBundle,
+    ObservationRecord,
+    PartialExtractionError,
+    build_session,
+    fetch_fred_observations,
+    fetch_with_retry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -220,48 +227,75 @@ def _parse_wb_workbook(raw_bytes: bytes) -> list[ObservationRecord]:
 
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """
-    Fetch full-history FRED CSVs and World Bank Commodity Pink Sheet Excel.
-    Both sources are bulk full-history downloads, so `daily` and `backfill` return
-    complete history (DuckDB SHA-256 + bitemporal upsert guarantees zero duplicates).
+    Fetch full-history FRED series (via FRED_API_KEY REST API when configured, else CSV)
+    and World Bank Commodity Pink Sheet Excel.
+    Sub-feeds are isolated so a FRED cloud-IP timeout never blocks World Bank Pink Sheet.
     """
     bundles: list[ExtractorBundle] = []
+    failures: list[str] = []
 
     # FRED works most reliably with a clean non-browser User-Agent header
     fred_session = build_session({"User-Agent": "IndiaMacroPulse/0.1 (Python requests)"})
     try:
         for fred_id, series_id, freq in FRED_SERIES:
-            url = f"{FRED_CSV_URL}?id={fred_id}"
-            resp = fetch_with_retry(url, session=fred_session, timeout=40)
-            records = _parse_fred_csv(resp.content, series_id)
-            bundles.append(
-                {
-                    "filename": f"fred_{fred_id}.csv",
-                    "raw_bytes": resp.content,
-                    "native_freq": freq,
-                    "records": records,
-                    "source_url": url,
-                }
-            )
-            logger.info("FRED %s -> %d rows", fred_id, len(records))
+            try:
+                raw_bytes, pairs, src_url = fetch_fred_observations(
+                    fred_id, session=fred_session, timeout=40
+                )
+                records: list[ObservationRecord] = [
+                    {
+                        "series_id": series_id,
+                        "obs_date": obs_d,
+                        "value": val,
+                        "base_year": "NA",
+                    }
+                    for obs_d, val in pairs
+                ]
+                if not records:
+                    raise ValueError(f"FRED series {fred_id} returned zero valid observations")
+                ext = "json" if raw_bytes.lstrip().startswith(b"{") else "csv"
+                bundles.append(
+                    {
+                        "filename": f"fred_{fred_id}.{ext}",
+                        "raw_bytes": raw_bytes,
+                        "native_freq": freq,
+                        "records": records,
+                        "source_url": src_url,
+                    }
+                )
+                logger.info("FRED %s -> %d rows", fred_id, len(records))
+            except Exception as exc:
+                logger.error("global_fred_wb sub-feed FAILED [FRED %s]: %s", fred_id, exc)
+                failures.append(f"FRED {fred_id}: {exc}")
     finally:
         fred_session.close()
 
     wb_session = build_session()
     try:
-        wb_url = _discover_wb_xlsx_url(wb_session)
-        resp = fetch_with_retry(wb_url, session=wb_session, timeout=60)
-        wb_records = _parse_wb_workbook(resp.content)
-        bundles.append(
-            {
-                "filename": "wb_cmo_historical_monthly.xlsx",
-                "raw_bytes": resp.content,
-                "native_freq": "M",
-                "records": wb_records,
-                "source_url": wb_url,
-            }
-        )
-        logger.info("World Bank Pink Sheet -> %d rows", len(wb_records))
+        try:
+            wb_url = _discover_wb_xlsx_url(wb_session)
+            resp = fetch_with_retry(wb_url, session=wb_session, timeout=60)
+            wb_records = _parse_wb_workbook(resp.content)
+            bundles.append(
+                {
+                    "filename": "wb_cmo_historical_monthly.xlsx",
+                    "raw_bytes": resp.content,
+                    "native_freq": "M",
+                    "records": wb_records,
+                    "source_url": wb_url,
+                }
+            )
+            logger.info("World Bank Pink Sheet -> %d rows", len(wb_records))
+        except Exception as exc:
+            logger.error("global_fred_wb sub-feed FAILED [World Bank Pink Sheet]: %s", exc)
+            failures.append(f"World Bank Pink Sheet: {exc}")
     finally:
         wb_session.close()
+
+    if failures:
+        msg = f"global_fred_wb failed on {len(failures)} feed(s): " + " | ".join(failures[:4])
+        if bundles:
+            raise PartialExtractionError(msg, bundles=bundles)
+        raise RuntimeError(msg)
 
     return bundles

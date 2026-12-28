@@ -233,3 +233,67 @@ def recent_weekdays(count: int, *, end_date: dt.date | None = None) -> list[dt.d
         cur -= dt.timedelta(days=1)
     return days
 
+
+FRED_API_OBS_URL = "https://api.stlouisfed.org/fred/series/observations"
+FRED_GRAPH_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+
+
+def fetch_fred_observations(
+    fred_id: str,
+    *,
+    session: requests.Session | None = None,
+    timeout: int = 40,
+) -> tuple[bytes, list[tuple[dt.date, float]], str]:
+    """
+    Fetch full-history observations for a FRED series.
+    - When `FRED_API_KEY` is set (env or .env), uses FRED's official REST API
+      (`api.stlouisfed.org`), which works reliably from cloud/CI IPs.
+    - Otherwise falls back to direct `fredgraph.csv` download.
+    Returns `(raw_bytes, [(obs_date, value), ...], safe_source_url)` without exposing the API key.
+    """
+    load_env_file()
+    api_key = os.environ.get("FRED_API_KEY", "").strip()
+    own_session = session is None
+    sess = session or build_session({"User-Agent": "IndiaMacroPulse/0.1 (Python requests)"})
+    safe_url = f"https://fred.stlouisfed.org/series/{fred_id}"
+    try:
+        if api_key:
+            resp = fetch_with_retry(
+                FRED_API_OBS_URL,
+                params={"series_id": fred_id, "api_key": api_key, "file_type": "json"},
+                session=sess,
+                timeout=timeout,
+            )
+            payload = resp.json()
+            rows: list[tuple[dt.date, float]] = []
+            for obs in payload.get("observations") or []:
+                d_str = str(obs.get("date") or "").strip()
+                v_str = str(obs.get("value") or "").strip()
+                if not d_str or not v_str or v_str == ".":
+                    continue
+                try:
+                    rows.append((dt.date.fromisoformat(d_str), float(v_str)))
+                except ValueError:
+                    continue
+            return resp.content, rows, safe_url
+
+        csv_url = f"{FRED_GRAPH_CSV_URL}?id={fred_id}"
+        resp = fetch_with_retry(csv_url, session=sess, timeout=timeout)
+        rows = []
+        for ln in resp.text.splitlines()[1:]:
+            parts = ln.split(",")
+            if len(parts) < 2:
+                continue
+            d_str = parts[0].strip()
+            v_str = parts[1].strip()
+            if not d_str or not v_str or v_str == ".":
+                continue
+            try:
+                rows.append((dt.date.fromisoformat(d_str), float(v_str)))
+            except ValueError:
+                continue
+        return resp.content, rows, csv_url
+    finally:
+        if own_session:
+            sess.close()
+

@@ -1285,7 +1285,7 @@
 
     async function fetchDomain(slug) {
       if (DOMAIN_CACHE[slug]) return DOMAIN_CACHE[slug];
-      const res = await fetch(`./data/domains/${slug}.json`, { cache: 'no-store' });
+      const res = await fetch(`./data/domains/${slug}.json?v=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status} loading ${slug}.json`);
       const data = await res.json();
       DOMAIN_CACHE[slug] = data;
@@ -1302,9 +1302,10 @@
         return;
       }
       try {
+        const bust = Date.now();
         const [landRes, idxRes] = await Promise.all([
-          fetch('./data/landing.json', { cache: 'no-store' }),
-          fetch('./data/domain_indexes.json', { cache: 'no-store' })
+          fetch(`./data/landing.json?v=${bust}`, { cache: 'no-store' }),
+          fetch(`./data/domain_indexes.json?v=${bust}`, { cache: 'no-store' })
         ]);
         if (!landRes.ok) throw new Error(`landing.json HTTP ${landRes.status}`);
         if (!idxRes.ok) throw new Error(`domain_indexes.json HTTP ${idxRes.status}`);

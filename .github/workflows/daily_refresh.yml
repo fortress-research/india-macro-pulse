@@ -73,6 +73,7 @@ jobs:
           NSE_INTERNAL_API_BASE_URL: ${{ secrets.NSE_INTERNAL_API_BASE_URL || '' }}
           NSE_INTERNAL_API_KEY: ${{ secrets.NSE_INTERNAL_API_KEY || '' }}
           DATA_GOV_IN_API_KEY: ${{ secrets.DATA_GOV_IN_API_KEY || '' }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY || '' }}
         run: |
           set +e
           MODE="${{ github.event.inputs.mode || 'daily' }}"
@@ -113,11 +114,13 @@ jobs:
           landing = json.load(open("dist/data/landing.json", encoding="utf-8"))
           meta = landing["meta"]
           counts = meta["counts"]
+          kpis = landing.get("landing_kpis") or []
+          kpi_live = sum(1 for k in kpis if k.get("has_data"))
           lines = [
               f"## India Macro Pulse — Cloud Refresh ({meta['generated_at_ist']})",
               f"- **Overall Status:** `{meta['overall_status']}`",
               f"- **Live Indicators:** `{counts['loaded_indicators']} / {counts['total_indicators']}`",
-              f"- **Flagships (Landing 27):** `{counts['landing_27_loaded']} / {counts['landing_27_total']}`",
+              f"- **Landing Page KPIs:** `{kpi_live} / {len(kpis)}`",
               "",
               "| Module | Status | Rows Inserted | Notes |",
               "|---|---|---:|---|",

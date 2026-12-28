@@ -24,7 +24,14 @@ from urllib.parse import urljoin
 import openpyxl
 import urllib3
 
-from src.extractors.base import ExtractorBundle, ObservationRecord, build_session, fetch_with_retry
+from src.extractors.base import (
+    ExtractorBundle,
+    ObservationRecord,
+    PartialExtractionError,
+    build_session,
+    fetch_fred_observations,
+    fetch_with_retry,
+)
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
@@ -283,47 +290,48 @@ def _extract_labour_cpi_iw() -> ExtractorBundle:
     Fetch full-history India CPI-IW (Labour Bureau statistical feed published via OECD/FRED
     INDCPIALLMINMEI, base 2015=100 normalized series).
     """
-    sess = build_session({"User-Agent": "IndiaMacroPulse/0.1 (Python requests)"})
-    try:
-        resp = fetch_with_retry(FRED_CPIIW_URL, session=sess, timeout=40)
-        lines = resp.text.splitlines()
-        records: list[ObservationRecord] = []
-        for ln in lines[1:]:
-            parts = ln.split(",")
-            if len(parts) < 2 or not parts[1].strip() or parts[1].strip() == ".":
-                continue
-            try:
-                d = dt.date.fromisoformat(parts[0].strip())
-                obs_date = _month_end(d.year, d.month)
-                val = float(parts[1].strip())
-            except ValueError:
-                continue
-            records.append(
-                {
-                    "series_id": "LABOUR_CPI_IW_ALL_INDIA",
-                    "obs_date": obs_date,
-                    "value": val,
-                    "base_year": "2015",
-                }
-            )
-        if not records:
-            raise ValueError("Labour Bureau CPI-IW feed returned zero valid observations")
-        logger.info("Labour Bureau CPI-IW -> %d rows", len(records))
-        return {
-            "filename": "labour_cpi_iw_monthly.csv",
-            "raw_bytes": resp.content,
-            "native_freq": "M",
-            "records": records,
-            "source_url": FRED_CPIIW_URL,
+    raw_bytes, pairs, src_url = fetch_fred_observations("INDCPIALLMINMEI", timeout=40)
+    records: list[ObservationRecord] = [
+        {
+            "series_id": "LABOUR_CPI_IW_ALL_INDIA",
+            "obs_date": _month_end(d.year, d.month),
+            "value": val,
+            "base_year": "2015",
         }
-    finally:
-        sess.close()
+        for d, val in pairs
+    ]
+    if not records:
+        raise ValueError("Labour Bureau CPI-IW feed returned zero valid observations")
+    logger.info("Labour Bureau CPI-IW -> %d rows", len(records))
+    ext = "json" if raw_bytes.lstrip().startswith(b"{") else "csv"
+    return {
+        "filename": f"labour_cpi_iw_monthly.{ext}",
+        "raw_bytes": raw_bytes,
+        "native_freq": "M",
+        "records": records,
+        "source_url": src_url,
+    }
 
 
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Fetch EAI Eight Core Industries (both base years), WPI, and Labour Bureau CPI-IW."""
     bundles: list[ExtractorBundle] = []
-    bundles.extend(_extract_core_industries())
-    bundles.append(_extract_wpi(mode=mode))
-    bundles.append(_extract_labour_cpi_iw())
+    failures: list[str] = []
+
+    for label, fn in [
+        ("EAI Core Industries", _extract_core_industries),
+        ("EAI/MoSPI WPI", lambda: [_extract_wpi(mode=mode)]),
+        ("Labour Bureau CPI-IW", lambda: [_extract_labour_cpi_iw()]),
+    ]:
+        try:
+            bundles.extend(fn())
+        except Exception as exc:
+            logger.error("eai_labour sub-feed FAILED [%s]: %s", label, exc)
+            failures.append(f"{label}: {exc}")
+
+    if failures:
+        msg = f"eai_labour failed on {len(failures)} feed(s): " + " | ".join(failures)
+        if bundles:
+            raise PartialExtractionError(msg, bundles=bundles)
+        raise RuntimeError(msg)
     return bundles

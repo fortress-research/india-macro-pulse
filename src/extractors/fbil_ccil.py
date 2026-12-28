@@ -24,7 +24,14 @@ from typing import Any
 
 import pandas as pd
 
-from src.extractors.base import ExtractorBundle, ObservationRecord, build_session, fetch_with_retry
+from src.extractors.base import (
+    ExtractorBundle,
+    ObservationRecord,
+    PartialExtractionError,
+    build_session,
+    fetch_fred_observations,
+    fetch_with_retry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -202,90 +209,78 @@ def _extract_ccil_rbi_mmo(session: Any) -> ExtractorBundle:
 
 
 def _extract_india_10y_history() -> ExtractorBundle:
-    sess = build_session({"User-Agent": "IndiaMacroPulse/0.1 (Python requests)"})
-    try:
-        resp = fetch_with_retry(FRED_INDIA_10Y_URL, session=sess, timeout=40)
-        records: list[ObservationRecord] = []
-        for ln in resp.text.splitlines()[1:]:
-            parts = ln.split(",")
-            if len(parts) < 2 or not parts[1].strip() or parts[1].strip() == ".":
-                continue
-            try:
-                d = dt.date.fromisoformat(parts[0].strip())
-                obs_date = _month_end(d.year, d.month)
-                val = float(parts[1].strip())
-            except ValueError:
-                continue
-            records.append(
-                {
-                    "series_id": "INDIA_GSEC_10Y_MONTHLY",
-                    "obs_date": obs_date,
-                    "value": val,
-                    "base_year": "NA",
-                }
-            )
-        if not records:
-            raise ValueError("India 10Y G-Sec historical feed returned zero observations")
-        return {
-            "filename": "india_gsec_10y_monthly.csv",
-            "raw_bytes": resp.content,
-            "native_freq": "M",
-            "records": records,
-            "source_url": FRED_INDIA_10Y_URL,
+    raw_bytes, pairs, src_url = fetch_fred_observations("INDIRLTLT01STM", timeout=40)
+    records: list[ObservationRecord] = [
+        {
+            "series_id": "INDIA_GSEC_10Y_MONTHLY",
+            "obs_date": _month_end(d.year, d.month),
+            "value": val,
+            "base_year": "NA",
         }
-    finally:
-        sess.close()
+        for d, val in pairs
+    ]
+    if not records:
+        raise ValueError("India 10Y G-Sec historical feed returned zero observations")
+    ext = "json" if raw_bytes.lstrip().startswith(b"{") else "csv"
+    return {
+        "filename": f"india_gsec_10y_monthly.{ext}",
+        "raw_bytes": raw_bytes,
+        "native_freq": "M",
+        "records": records,
+        "source_url": src_url,
+    }
 
 
 def _extract_india_3m_tbill_history() -> ExtractorBundle:
     """Fetch full monthly India 3-Month / 91-Day T-Bill & Interbank rate history (OECD/RBI via FRED)."""
-    sess = build_session({"User-Agent": "IndiaMacroPulse/0.1 (Python requests)"})
-    try:
-        resp = fetch_with_retry(FRED_INDIA_3M_URL, session=sess, timeout=40)
-        records: list[ObservationRecord] = []
-        for ln in resp.text.splitlines()[1:]:
-            parts = ln.split(",")
-            if len(parts) < 2 or not parts[1].strip() or parts[1].strip() == ".":
-                continue
-            try:
-                d = dt.date.fromisoformat(parts[0].strip())
-                obs_date = _month_end(d.year, d.month)
-                val = float(parts[1].strip())
-            except ValueError:
-                continue
-            records.append(
-                {
-                    "series_id": "FBIL_TBILL_91D",
-                    "obs_date": obs_date,
-                    "value": val,
-                    "base_year": "NA",
-                }
-            )
-        if not records:
-            raise ValueError("India 3M T-Bill historical feed returned zero observations")
-        return {
-            "filename": "india_tbill_91d_monthly.csv",
-            "raw_bytes": resp.content,
-            "native_freq": "M",
-            "records": records,
-            "source_url": FRED_INDIA_3M_URL,
+    raw_bytes, pairs, src_url = fetch_fred_observations("INDIR3TIB01STM", timeout=40)
+    records: list[ObservationRecord] = [
+        {
+            "series_id": "FBIL_TBILL_91D",
+            "obs_date": _month_end(d.year, d.month),
+            "value": val,
+            "base_year": "NA",
         }
-    finally:
-        sess.close()
+        for d, val in pairs
+    ]
+    if not records:
+        raise ValueError("India 3M T-Bill historical feed returned zero observations")
+    ext = "json" if raw_bytes.lstrip().startswith(b"{") else "csv"
+    return {
+        "filename": f"india_tbill_91d_monthly.{ext}",
+        "raw_bytes": raw_bytes,
+        "native_freq": "M",
+        "records": records,
+        "source_url": src_url,
+    }
 
 
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Fetch daily FBIL/RBI rates & yields, CCIL/RBI WACR & TREPS, and historical India 10Y G-Sec & 91D T-Bill."""
     session = build_session()
+    bundles: list[ExtractorBundle] = []
+    failures: list[str] = []
     try:
-        bundles = [
-            _extract_rbi_fbil_home(session),
-            _extract_ccil_rbi_mmo(session),
-            _extract_india_10y_history(),
-            _extract_india_3m_tbill_history(),
+        subfeeds = [
+            ("RBI FBIL Home", lambda: _extract_rbi_fbil_home(session)),
+            ("CCIL RBI MMO", lambda: _extract_ccil_rbi_mmo(session)),
+            ("FRED India 10Y", _extract_india_10y_history),
+            ("FRED India 91D", _extract_india_3m_tbill_history),
         ]
-        for b in bundles:
-            logger.info("FBIL/CCIL %s -> %d rows", b["filename"], len(b["records"]))
-        return bundles
+        for label, fn in subfeeds:
+            try:
+                b = fn()
+                bundles.append(b)
+                logger.info("FBIL/CCIL %s -> %d rows", b["filename"], len(b["records"]))
+            except Exception as exc:
+                logger.error("fbil_ccil sub-feed FAILED [%s]: %s", label, exc)
+                failures.append(f"{label}: {exc}")
     finally:
         session.close()
+
+    if failures:
+        msg = f"fbil_ccil failed on {len(failures)} feed(s): " + " | ".join(failures)
+        if bundles:
+            raise PartialExtractionError(msg, bundles=bundles)
+        raise RuntimeError(msg)
+    return bundles
