@@ -1,0 +1,160 @@
+name: Daily Macro Refresh & Deploy Pages
+
+on:
+  schedule:
+    # 08:30 IST (03:00 UTC) Mon-Sat: overnight FRED / World Bank / global prints
+    - cron: "0 3 * * 1-6"
+    # 19:30 IST (14:00 UTC) Mon-Fri: post-NSE / FBIL / RBI / MoSPI close
+    - cron: "0 14 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Pipeline mode (daily or backfill)"
+        required: false
+        default: "daily"
+        type: choice
+        options:
+          - daily
+          - backfill
+      force:
+        description: "Force all modules regardless of release window"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  refresh-and-deploy:
+    name: Refresh DuckDB, Build JSON & Deploy GitHub Pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          playwright install chromium --with-deps
+
+      - name: Restore DuckDB database cache
+        id: duckdb-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/macro.duckdb
+          key: macro-duckdb-${{ github.run_id }}
+          restore-keys: |
+            macro-duckdb-
+
+      - name: Run India Macro Pulse pipeline
+        id: pipeline
+        env:
+          NSE_INTERNAL_ENABLED: ${{ secrets.NSE_INTERNAL_ENABLED || 'false' }}
+          NSE_INTERNAL_API_BASE_URL: ${{ secrets.NSE_INTERNAL_API_BASE_URL || '' }}
+          NSE_INTERNAL_API_KEY: ${{ secrets.NSE_INTERNAL_API_KEY || '' }}
+          DATA_GOV_IN_API_KEY: ${{ secrets.DATA_GOV_IN_API_KEY || '' }}
+        run: |
+          set +e
+          MODE="${{ github.event.inputs.mode || 'daily' }}"
+          FORCE_FLAG=""
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+
+          # First-ever cloud run (no cached DuckDB): seed full history automatically
+          if [ ! -f "data/macro.duckdb" ]; then
+            echo "No cached data/macro.duckdb found — running initial backfill."
+            MODE="backfill"
+            FORCE_FLAG="--force"
+          fi
+
+          echo "Running: python -m src.run_pipeline --mode ${MODE} ${FORCE_FLAG}"
+          python -m src.run_pipeline --mode "${MODE}" ${FORCE_FLAG}
+          PIPE_EXIT=$?
+          echo "exit_code=${PIPE_EXIT}" >> "$GITHUB_OUTPUT"
+
+          # Always ensure static JSON is exported from whatever live data succeeded
+          if [ -f "data/macro.duckdb" ] && [ ! -f "dist/data/landing.json" ]; then
+            python -m src.exporters.build_json
+          fi
+
+          # Fail hard only if landing.json was not produced at all
+          if [ ! -f "dist/data/landing.json" ]; then
+            echo "::error::dist/data/landing.json was not generated; aborting deploy."
+            exit 1
+          fi
+          exit 0
+
+      - name: Write pipeline run summary
+        run: |
+          python - <<'PY'
+          import json, os, duckdb
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          landing = json.load(open("dist/data/landing.json", encoding="utf-8"))
+          meta = landing["meta"]
+          counts = meta["counts"]
+          lines = [
+              f"## India Macro Pulse — Cloud Refresh ({meta['generated_at_ist']})",
+              f"- **Overall Status:** `{meta['overall_status']}`",
+              f"- **Live Indicators:** `{counts['loaded_indicators']} / {counts['total_indicators']}`",
+              f"- **Flagships (Landing 27):** `{counts['landing_27_loaded']} / {counts['landing_27_total']}`",
+              "",
+              "| Module | Status | Rows Inserted | Notes |",
+              "|---|---|---:|---|",
+          ]
+          con = duckdb.connect("data/macro.duckdb", read_only=True)
+          rows = con.execute("""
+              SELECT module_name, status, rows_inserted, LEFT(COALESCE(error_message, ''), 120)
+              FROM pipeline_runs
+              QUALIFY ROW_NUMBER() OVER (PARTITION BY module_name ORDER BY run_timestamp DESC) = 1
+              ORDER BY module_name
+          """).fetchall()
+          con.close()
+          for mod, st, cnt, err in rows:
+              lines.append(f"| `{mod}` | `{st}` | {cnt} | {err.replace('|', '/')} |")
+          text = "\n".join(lines) + "\n"
+          print(text)
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(text)
+          PY
+
+      - name: Save updated DuckDB cache
+        if: hashFiles('data/macro.duckdb') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/macro.duckdb
+          key: macro-duckdb-${{ github.run_id }}
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload static dashboard artifact (dist/)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
