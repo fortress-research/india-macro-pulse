@@ -218,11 +218,47 @@ def _extract_tradestat_china_imports(session: Any, *, mode: str = "daily") -> li
 
 
 def _find_rbi_bulletin_xlsx(bulletin_html: str, table_prefix: str) -> str:
-    pattern = rf"https://rbidocs\.rbi\.org\.in/rdocs/Bulletin/DOCs/{re.escape(table_prefix)}T_[^\s\"'<>]+\.XLSX"
+    pattern = rf"https?://rbidocs\.rbi\.org\.in/rdocs/Bulletin/DOCs/{re.escape(table_prefix)}T_[^\s\"'<>]+\.xlsx"
     matches = re.findall(pattern, bulletin_html, re.I)
     if not matches:
         raise ValueError(f"RBI Bulletin Table {table_prefix} XLSX link not found")
     return matches[0]
+
+
+def _has_rbi_bulletin_xlsx(bulletin_html: str) -> bool:
+    return bool(
+        re.search(
+            r"https?://rbidocs\.rbi\.org\.in/rdocs/Bulletin/DOCs/\d+[A-Z]?T_[^\s\"'<>]+\.xlsx",
+            bulletin_html,
+            re.I,
+        )
+    )
+
+
+def _resolve_latest_bulletin_html(session: Any, base_html: str) -> tuple[str, int, int]:
+    """Return (html, year, month) for the latest RBI Bulletin issue that has Current Statistics XLSX tables."""
+    today = dt.date.today()
+    yr, mo = today.year, today.month
+    if _has_rbi_bulletin_xlsx(base_html):
+        return base_html, yr, mo
+
+    for _ in range(3):
+        mo -= 1
+        if mo == 0:
+            mo = 12
+            yr -= 1
+        try:
+            cand_html = _fetch_rbi_bulletin_month_html(session, base_html, yr, mo)
+            if _has_rbi_bulletin_xlsx(cand_html):
+                logger.info(
+                    "RBI Bulletin latest page has no Current Statistics XLSX tables yet; using %04d-%02d issue",
+                    yr,
+                    mo,
+                )
+                return cand_html, yr, mo
+        except Exception as exc:
+            logger.warning("RBI Bulletin fallback %04d-%02d failed: %s", yr, mo, exc)
+    return base_html, today.year, today.month
 
 
 def _extract_rbi_fdi_t35(session: Any, bulletin_html: str) -> ExtractorBundle:
@@ -390,9 +426,12 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
     errors: list[str] = []
 
     try:
+        base_bulletin_html = ""
         bulletin_html = ""
+        start_yr, start_mo = dt.date.today().year, dt.date.today().month
         try:
-            bulletin_html = fetch_with_retry(RBI_BULLETIN_URL, session=session, timeout=25).text
+            base_bulletin_html = fetch_with_retry(RBI_BULLETIN_URL, session=session, timeout=25).text
+            bulletin_html, start_yr, start_mo = _resolve_latest_bulletin_html(session, base_bulletin_html)
         except Exception as exc:
             errors.append(f"RBI Bulletin Index: {exc}")
 
@@ -410,10 +449,9 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
                 logger.error("trade_moci_dgtr sub-feed FAILED [%s]: %s", name, exc)
                 errors.append(f"{name}: {exc}")
 
-        if mode == "backfill" and bulletin_html:
+        if mode == "backfill" and base_bulletin_html:
             seen_urls: set[str] = set()
-            today = dt.date.today()
-            yr, mo = today.year, today.month
+            yr, mo = start_yr, start_mo
             for _ in range(18):
                 mo -= 1
                 if mo == 0:
@@ -421,7 +459,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
                     yr -= 1
                 try:
                     time.sleep(0.2)
-                    hist_html = _fetch_rbi_bulletin_month_html(session, bulletin_html, yr, mo)
+                    hist_html = _fetch_rbi_bulletin_month_html(session, base_bulletin_html, yr, mo)
                     for tbl, fn in (("32", _extract_rbi_trade_t32), ("35", _extract_rbi_fdi_t35)):
                         try:
                             u = _find_rbi_bulletin_xlsx(hist_html, tbl)

@@ -21,6 +21,7 @@ import json
 import logging
 import re
 from typing import Any
+from urllib.parse import quote
 
 import openpyxl
 import pandas as pd
@@ -244,6 +245,8 @@ def _extract_ipa_ports(session: Any) -> ExtractorBundle:
 
 
 PPAC_SALES_URL = "https://ppac.gov.in/consumption/sales-of-petroleum-products"
+DGCA_PORTAL_URL = "https://www.dgca.gov.in/digigov-portal/"
+DGCA_S3_BASE = "https://public-prd-dgca.s3.ap-south-1.amazonaws.com/"
 
 
 def _extract_ppac_retail_auto_pdf(session: Any) -> ExtractorBundle:
@@ -313,8 +316,122 @@ def _extract_ppac_retail_auto_pdf(session: Any) -> ExtractorBundle:
     }
 
 
+def parse_dgca_traffic_pdf(raw_bytes: bytes) -> list[ObservationRecord]:
+    """
+    Parse DGCA Monthly Domestic Air Traffic PDF Page 3 ('MARKET SHARE OF SCHEDULED DOMESTIC AIRLINES')
+    to extract monthly All-India Domestic Passengers Carried (in Lakhs) -> `DGCA_DOMESTIC_PAX`.
+    """
+    month_map = {
+        "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+        "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+    }
+    records: list[ObservationRecord] = []
+    with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+        year: int | None = None
+        for pg in pdf.pages[:5]:
+            txt = pg.extract_text() or ""
+            m_yr = re.search(r"MARKET\s+SHARE\s+OF\s+SCHEDULED\s+DOMESTIC\s+AIRLINES\s*\(YEAR\s+(20\d{2})\)", txt, re.I)
+            if not m_yr:
+                continue
+            year = int(m_yr.group(1))
+            lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+            for idx, ln in enumerate(lines):
+                key = ln.lower()[:3]
+                if ln.lower() in month_map or (len(ln) == 3 and key in month_map):
+                    mon = month_map[key]
+                    # Look at preceding line for "Pax Carried 0.57 40.34 ..."
+                    prev_ln = lines[idx - 1] if idx > 0 else ""
+                    if "pax carried" in prev_ln.lower():
+                        nums = [float(x) for x in re.findall(r"\d+\.\d+", prev_ln)]
+                        if nums:
+                            total_lakhs = round(sum(nums), 2)
+                            obs_date = _month_end(year, mon)
+                            records.append(
+                                {
+                                    "series_id": "DGCA_DOMESTIC_PAX",
+                                    "obs_date": obs_date,
+                                    "value": total_lakhs,
+                                    "base_year": "NA",
+                                }
+                            )
+            if records:
+                break
+
+    if not records:
+        raise ValueError("DGCA Air Traffic PDF parsed zero monthly domestic passenger rows")
+    return records
+
+
+def _extract_dgca_domestic_pax(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """
+    Discover latest official DGCA Monthly Domestic Air Traffic PDF(s) via the DGCA digigov portal
+    and download directly from DGCA's official public S3 bucket (`public-prd-dgca.s3.ap-south-1.amazonaws.com`).
+    """
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(ignore_https_errors=True)
+            page = ctx.new_page()
+            page.goto(DGCA_PORTAL_URL, wait_until="domcontentloaded", timeout=35_000)
+            page.wait_for_timeout(1500)
+            page.evaluate(
+                "() => { const el = document.querySelector('a[data-url=\"4264/4206/sericename\"]'); if (el) el.click(); }"
+            )
+            page.wait_for_timeout(3500)
+            data_urls: list[str] = page.eval_on_selector_all(
+                'table a[data-url*="airTraffic"]',
+                "els => els.map(e => e.getAttribute('data-url')).filter(Boolean)",
+            )
+        finally:
+            browser.close()
+
+    if not data_urls:
+        raise ValueError("DGCA portal Air Traffic listing returned zero PDF data-urls")
+
+    # Group by 2-digit/4-digit year and pick the latest month per year (each PDF contains all YTD months!)
+    by_year: dict[str, list[str]] = {}
+    for du in data_urls:
+        m_y = re.search(r"(202\d|2[0-9])(?:\D|$)", du.split("/")[-1])
+        yr_key = m_y.group(1)[-2:] if m_y else "00"
+        by_year.setdefault(yr_key, []).append(du)
+
+    sorted_years = sorted(by_year.keys(), reverse=True)
+    target_years = sorted_years[:3] if mode == "backfill" else sorted_years[:1]
+
+    bundles: list[ExtractorBundle] = []
+    for yr_key in target_years:
+        # Last entry for that year in DGCA's table is the latest month of that year
+        du = by_year[yr_key][-1]
+        rel = re.sub(r"^jsp/dgca/", "", du.lstrip("/"), flags=re.I)
+        pdf_url = DGCA_S3_BASE + quote(rel, safe="/")
+        try:
+            resp = fetch_with_retry(pdf_url, session=session, timeout=35)
+            if resp.content[:4] != b"%PDF":
+                continue
+            records = parse_dgca_traffic_pdf(resp.content)
+            latest_dt = max(r["obs_date"] for r in records if isinstance(r["obs_date"], dt.date))
+            bundles.append(
+                {
+                    "filename": f"dgca_domestic_pax_{latest_dt.isoformat()}.pdf",
+                    "raw_bytes": resp.content,
+                    "native_freq": "M",
+                    "records": records,
+                    "source_url": pdf_url,
+                }
+            )
+            logger.info("DGCA Domestic Air Pax (%s) -> %d monthly rows", latest_dt.isoformat(), len(records))
+        except Exception as exc:
+            logger.warning("Skipping DGCA PDF %s: %s", pdf_url, exc)
+
+    if not bundles:
+        raise ValueError("DGCA Air Traffic S3 PDFs yielded zero monthly domestic passenger observations")
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Run RBI Payment System Indicators (UPI/FASTag/NACH), PPAC Retail Auto PDF, MoRTH Vahan, and IPA Ports."""
+    """Run RBI PSI (UPI/FASTag/NACH), DGCA Domestic Air Pax, PPAC Retail Auto PDF, MoRTH Vahan, and IPA Ports."""
     session = build_session()
     session.verify = False
     bundles: list[ExtractorBundle] = []
@@ -323,6 +440,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
     try:
         tasks = [
             ("RBI Payment System Indicators (UPI/FASTag/NACH)", lambda: _extract_rbi_psi(session, mode=mode)),
+            ("DGCA Domestic Air Passengers PDF", lambda: _extract_dgca_domestic_pax(session, mode=mode)),
             ("PPAC Retail Auto Registrations (ICR PDF)", lambda: _extract_ppac_retail_auto_pdf(session)),
             ("MoRTH Vahan (Playwright)", _extract_vahan_playwright),
             ("IPA Ports", lambda: _extract_ipa_ports(session)),

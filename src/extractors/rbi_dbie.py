@@ -69,11 +69,51 @@ def _month_end(year: int, month: int) -> dt.date:
 
 
 def _find_table_url(bulletin_html: str, table_prefix: str) -> str:
-    pat = rf"https://rbidocs\.rbi\.org\.in/rdocs/Bulletin/DOCs/{re.escape(table_prefix)}T_[^\s\"'<>]+\.XLSX"
+    pat = rf"https?://rbidocs\.rbi\.org\.in/rdocs/Bulletin/DOCs/{re.escape(table_prefix)}T_[^\s\"'<>]+\.xlsx"
     m = re.search(pat, bulletin_html, re.I)
     if not m:
         raise ValueError(f"RBI Bulletin Table {table_prefix} XLSX link not found")
     return m.group(0)
+
+
+def _has_bulletin_xlsx_tables(bulletin_html: str) -> bool:
+    return bool(
+        re.search(
+            r"https?://rbidocs\.rbi\.org\.in/rdocs/Bulletin/DOCs/\d+[A-Z]?T_[^\s\"'<>]+\.xlsx",
+            bulletin_html,
+            re.I,
+        )
+    )
+
+
+def _resolve_latest_bulletin_html(session: Any, base_html: str) -> tuple[str, int, int]:
+    """
+    Return (html, year, month) for the most recent RBI Bulletin issue that contains
+    Current Statistics XLSX tables. When the newest monthly bulletin is posted with
+    only its PDF before Excel tables are uploaded, walks back up to 3 months.
+    """
+    today = dt.date.today()
+    yr, mo = today.year, today.month
+    if _has_bulletin_xlsx_tables(base_html):
+        return base_html, yr, mo
+
+    for _ in range(3):
+        mo -= 1
+        if mo == 0:
+            mo = 12
+            yr -= 1
+        try:
+            cand_html = _fetch_rbi_bulletin_month_html(session, base_html, yr, mo)
+            if _has_bulletin_xlsx_tables(cand_html):
+                logger.info(
+                    "RBI Bulletin latest page has no Current Statistics XLSX tables yet; using %04d-%02d issue",
+                    yr,
+                    mo,
+                )
+                return cand_html, yr, mo
+        except Exception as exc:
+            logger.warning("RBI Bulletin fallback %04d-%02d failed: %s", yr, mo, exc)
+    return base_html, today.year, today.month
 
 
 def _load_rows(raw_bytes: bytes) -> list[tuple[Any, ...]]:
@@ -975,15 +1015,15 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
     seen_urls: set[str] = set()
 
     try:
-        latest_html = fetch_with_retry(RBI_BULLETIN_URL, session=session, timeout=25).text
+        base_html = fetch_with_retry(RBI_BULLETIN_URL, session=session, timeout=25).text
+        latest_html, start_yr, start_mo = _resolve_latest_bulletin_html(session, base_html)
         b_latest, e_latest = _extract_bulletin_issue(session, latest_html, seen_urls=seen_urls, is_latest=True)
         bundles.extend(b_latest)
         errors.extend(e_latest)
 
         if mode == "backfill":
             # Backfill prior 18 monthly RBI Bulletin issues via official ASP.NET archive POST
-            today = dt.date.today()
-            yr, mo = today.year, today.month
+            yr, mo = start_yr, start_mo
             for _ in range(18):
                 mo -= 1
                 if mo == 0:
@@ -991,7 +1031,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
                     yr -= 1
                 try:
                     time.sleep(0.25)
-                    hist_html = _fetch_rbi_bulletin_month_html(session, latest_html, yr, mo)
+                    hist_html = _fetch_rbi_bulletin_month_html(session, base_html, yr, mo)
                     b_hist, _ = _extract_bulletin_issue(session, hist_html, seen_urls=seen_urls, is_latest=False)
                     bundles.extend(b_hist)
                     logger.info("RBI Bulletin archive %04d-%02d -> %d bundles", yr, mo, len(b_hist))

@@ -40,7 +40,7 @@ CWC_RESERVOIR_URLS = (
     "https://cwc.gov.in/reservoir-level-storage-bulletin",
 )
 DCA_FOOD_URL = "https://fcainfoweb.nic.in/reports/report_menu_web.aspx"
-FCI_STOCKS_URL = "https://fci.gov.in/stocks.php?view=46"
+FCI_STOCKS_URL = "https://fci.gov.in/statistical-data/stock"
 
 
 def _parse_float(val: Any) -> float | None:
@@ -146,35 +146,107 @@ def _extract_cwc_reservoir(session: Any) -> ExtractorBundle:
     raise RuntimeError(f"CWC Reservoir Bulletin failed: {last_err}")
 
 
-def _extract_fci_stocks(session: Any) -> ExtractorBundle:
-    resp = fetch_with_retry(FCI_STOCKS_URL, session=session, timeout=25)
-    tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
-    records: list[ObservationRecord] = []
-    obs_date = dt.date.today().replace(day=1) - dt.timedelta(days=1)
+def _extract_fci_stocks(session: Any, *, mode: str = "daily") -> ExtractorBundle:
+    """
+    Extract official All-India Central Pool Foodgrain Stocks (Rice, Wheat, Total in LMT)
+    from FCI's public statistical portal (`https://fci.gov.in/statistical-data/stock`) via Playwright.
+    Sums state-wise Central Pool columns (cols 10, 11, 12) across all paginated rows for each date.
+    """
+    from playwright.sync_api import sync_playwright
 
-    for tbl in tables:
-        for _, row in tbl.iterrows():
-            label = str(row.iloc[0] or "").strip().lower()
-            if "total" in label and len(row) >= 3:
-                rice = _parse_float(row.iloc[1])
-                wheat = _parse_float(row.iloc[2])
-                if rice is not None:
-                    records.append(
-                        {"series_id": "FCI_CENTRAL_POOL_RICE_LMT", "obs_date": obs_date, "value": rice, "base_year": "NA"}
-                    )
-                if wheat is not None:
-                    records.append(
-                        {"series_id": "FCI_CENTRAL_POOL_WHEAT_LMT", "obs_date": obs_date, "value": wheat, "base_year": "NA"}
-                    )
-                break
-        if records:
-            break
+    by_date: dict[dt.date, list[float]] = {}
+    first_date: dt.date | None = None
+    max_pages = 30 if mode == "backfill" else 5
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(ignore_https_errors=True)
+            page = ctx.new_page()
+            page.goto(FCI_STOCKS_URL, wait_until="networkidle", timeout=40_000)
+            page.wait_for_timeout(2500)
+
+            for pg_idx in range(max_pages):
+                rows: list[list[str]] = page.eval_on_selector_all(
+                    "table tbody tr",
+                    "trs => trs.map(tr => Array.from(tr.querySelectorAll('td')).map(td => td.innerText.trim()))",
+                )
+                if not rows:
+                    break
+                saw_older_date = False
+                for r in rows:
+                    if len(r) < 13:
+                        continue
+                    try:
+                        obs_date = dt.datetime.strptime(r[3].strip(), "%d/%m/%Y").date()
+                    except ValueError:
+                        continue
+                    if first_date is None:
+                        first_date = obs_date
+                    if mode != "backfill" and obs_date != first_date:
+                        saw_older_date = True
+                        continue
+                    rice = _parse_float(r[10]) or 0.0
+                    wheat = _parse_float(r[11]) or 0.0
+                    total = _parse_float(r[12]) or (rice + wheat)
+                    acc = by_date.setdefault(obs_date, [0.0, 0.0, 0.0])
+                    acc[0] += rice
+                    acc[1] += wheat
+                    acc[2] += total
+
+                if mode != "backfill" and saw_older_date:
+                    break
+
+                # Advance to next pagination page if available
+                next_clicked = page.evaluate(
+                    """() => {
+                        const btn = document.querySelector('li.pagination-next:not(.disabled) a, a[aria-label*="Next"]');
+                        if (btn) { btn.click(); return true; }
+                        return false;
+                    }"""
+                )
+                if not next_clicked:
+                    break
+                page.wait_for_timeout(600)
+        finally:
+            browser.close()
+
+    records: list[ObservationRecord] = []
+    for obs_date, (rice_lmt, wheat_lmt, total_lmt) in sorted(by_date.items()):
+        if rice_lmt > 0:
+            records.append(
+                {"series_id": "FCI_CENTRAL_POOL_RICE_LMT", "obs_date": obs_date, "value": round(rice_lmt, 2), "base_year": "NA"}
+            )
+        if wheat_lmt > 0:
+            records.append(
+                {"series_id": "FCI_CENTRAL_POOL_WHEAT_LMT", "obs_date": obs_date, "value": round(wheat_lmt, 2), "base_year": "NA"}
+            )
+        if total_lmt > 0:
+            records.append(
+                {"series_id": "FCI_CENTRAL_POOL_TOTAL_LMT", "obs_date": obs_date, "value": round(total_lmt, 2), "base_year": "NA"}
+            )
 
     if not records:
-        raise ValueError("FCI Central Pool Stocks page parsed zero rice/wheat stock rows")
+        raise ValueError("FCI Central Pool Stocks SPA parsed zero rice/wheat stock rows")
+
+    latest_dt = max(by_date.keys())
+    logger.info(
+        "FCI Central Pool Stocks (%d dates, latest=%s) -> Rice=%.2f, Wheat=%.2f, Total=%.2f LMT",
+        len(by_date),
+        latest_dt.isoformat(),
+        by_date[latest_dt][0],
+        by_date[latest_dt][1],
+        by_date[latest_dt][2],
+    )
+    summary_payload = {
+        d.isoformat(): {"rice_lmt": round(v[0], 2), "wheat_lmt": round(v[1], 2), "total_lmt": round(v[2], 2)}
+        for d, v in sorted(by_date.items())
+    }
+    import json
+
     return {
-        "filename": f"fci_stocks_{dt.date.today().isoformat()}.html",
-        "raw_bytes": resp.content,
+        "filename": f"fci_central_pool_stocks_{latest_dt.isoformat()}.json",
+        "raw_bytes": json.dumps(summary_payload, indent=2).encode("utf-8"),
         "native_freq": "M",
         "records": records,
         "source_url": FCI_STOCKS_URL,
@@ -274,7 +346,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         for name, fn in (
             ("CWC Reservoir PDF", lambda: _extract_cwc_reservoir(session)),
             ("DCA Daily Retail Food", lambda: _extract_dca_food(session)),
-            ("FCI Foodgrain Stocks", lambda: _extract_fci_stocks(session)),
+            ("FCI Foodgrain Stocks", lambda: _extract_fci_stocks(session, mode=mode)),
         ):
             try:
                 bundles.append(fn())

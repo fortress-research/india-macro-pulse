@@ -43,6 +43,7 @@ NSE_FIIDII_URL = "https://www.nseindia.com/api/fiidiiTradeReact"
 NSE_BLOCK_DEAL_URL = "https://www.nseindia.com/api/block-deal"
 NSE_ALL_INDICES_URL = "https://www.nseindia.com/api/allIndices"
 NSE_MARKET_STATUS_URL = "https://www.nseindia.com/api/marketStatus"
+NSE_SAST_REG29_URL = "https://www.nseindia.com/api/corporate-sast-reg29"
 NSE_FO_OI_URL_TMPL = "https://nsearchives.nseindia.com/content/nsccl/fao_participant_oi_{ddmmyyyy}.csv"
 NSE_MTF_URL_TMPL = "https://nsearchives.nseindia.com/content/equities/mrg_trading_{ddmmyy}.zip"
 NSE_IND_CLOSE_URL_TMPL = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{ddmmyyyy}.csv"
@@ -613,8 +614,101 @@ def _extract_public_mcap_archive(session: requests.Session, *, mode: str) -> lis
     return bundles
 
 
+def _extract_public_sast_promoter_buys(session: requests.Session, *, mode: str = "daily") -> ExtractorBundle:
+    """
+    Fetch official NSE SEBI SAST Regulation 29 corporate filings (`corporate-sast-reg29`)
+    and aggregate monthly Promoter Buying Clusters:
+      - `NSE_PROMOTER_BUY_CLUSTERS`: unique NSE-listed companies with promoter acquisitions in each month
+      - `NSE_PROMOTER_BUY_FILINGS`: total promoter acquisition filings in each month
+    """
+    # Warm up NSE session cookies cleanly
+    session.get("https://www.nseindia.com/", timeout=15)
+
+    today = dt.date.today()
+    n_chunks = 6 if mode == "backfill" else 1
+    by_month_symbols: dict[dt.date, set[str]] = {}
+    by_month_filings: dict[dt.date, int] = {}
+    last_raw: bytes = b"{}"
+
+    for chunk_idx in range(n_chunks):
+        end_dt = today - dt.timedelta(days=30 * chunk_idx)
+        start_dt = end_dt - dt.timedelta(days=29)
+        params = {
+            "index": "equities",
+            "from_date": start_dt.strftime("%d-%m-%Y"),
+            "to_date": end_dt.strftime("%d-%m-%Y"),
+        }
+        resp = fetch_with_retry(
+            NSE_SAST_REG29_URL,
+            params=params,
+            headers={"Referer": "https://www.nseindia.com/companies-listing/corporate-filings-regulation-29"},
+            session=session,
+            timeout=25,
+        )
+        last_raw = resp.content
+        payload = resp.json()
+        rows = payload.get("data") or []
+        for row in rows:
+            if str(row.get("promoterType") or "").strip().upper() != "Y":
+                continue
+            acq_sale = str(row.get("acqSaleType") or "").strip().lower()
+            if "acqui" not in acq_sale and "buy" not in acq_sale:
+                continue
+            sym = str(row.get("symbol") or "").strip().upper()
+            if not sym:
+                continue
+            ts_str = str(row.get("timestamp") or "").split(" ")[0]
+            obs_dt = _parse_nse_date(ts_str) or end_dt
+            month_end = (
+                dt.date(obs_dt.year, 12, 31)
+                if obs_dt.month == 12
+                else dt.date(obs_dt.year, obs_dt.month + 1, 1) - dt.timedelta(days=1)
+            )
+            by_month_symbols.setdefault(month_end, set()).add(sym)
+            by_month_filings[month_end] = by_month_filings.get(month_end, 0) + 1
+        if n_chunks > 1:
+            time.sleep(POLITE_DELAY_SECONDS)
+
+    records: list[ObservationRecord] = []
+    for m_end in sorted(by_month_symbols.keys()):
+        records.append(
+            {
+                "series_id": "NSE_PROMOTER_BUY_CLUSTERS",
+                "obs_date": m_end,
+                "value": float(len(by_month_symbols[m_end])),
+                "base_year": "NA",
+            }
+        )
+        records.append(
+            {
+                "series_id": "NSE_PROMOTER_BUY_FILINGS",
+                "obs_date": m_end,
+                "value": float(by_month_filings.get(m_end, 0)),
+                "base_year": "NA",
+            }
+        )
+
+    if not records:
+        raise ValueError("NSE SAST Reg 29 API parsed zero promoter acquisition filings")
+
+    latest_m = max(by_month_symbols.keys())
+    logger.info(
+        "NSE SAST Promoter Buy Clusters (%d months, latest=%s) -> %d unique cos",
+        len(by_month_symbols),
+        latest_m.isoformat(),
+        len(by_month_symbols[latest_m]),
+    )
+    return {
+        "filename": f"nse_sast_promoter_buys_{latest_m.isoformat()}.json",
+        "raw_bytes": last_raw,
+        "native_freq": "M",
+        "records": records,
+        "source_url": NSE_SAST_REG29_URL,
+    }
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Run public NSE daily archives plus optional internal NSE connector adapter."""
+    """Run public NSE daily archives plus SAST Promoter Buy Clusters and optional internal NSE connector adapter."""
     bundles: list[ExtractorBundle] = []
     session = build_session()
     try:
@@ -622,6 +716,10 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         bundles.append(_extract_public_block_deals(session))
         bundles.append(_extract_public_all_indices(session))
         bundles.append(_extract_public_market_cap(session))
+        try:
+            bundles.append(_extract_public_sast_promoter_buys(session, mode=mode))
+        except Exception as exc:
+            logger.error("nse_connector sub-feed FAILED [SAST Promoter Buy Clusters]: %s", exc)
         bundles.extend(_extract_public_mcap_archive(session, mode=mode))
         bundles.extend(_extract_public_index_archive(session, mode=mode))
         bundles.extend(_extract_public_fo_participant_oi(session, mode=mode))

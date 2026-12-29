@@ -21,6 +21,7 @@ from typing import Any
 
 import openpyxl
 import pandas as pd
+import pdfplumber
 import urllib3
 
 from src.extractors.base import (
@@ -35,9 +36,11 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
 
 AMFI_NAV_URL = "https://www.amfiindia.com/spages/NAVAll.txt"
+AMFI_MONTHLY_URL = "https://www.amfiindia.com/research-information/amfi-monthly"
 NSDL_FPI_LATEST_URL = "https://www.fpi.nsdl.co.in/web/Reports/Latest.aspx"
 NSDL_FPI_YEARWISE_URL = "https://www.fpi.nsdl.co.in/web/Reports/Yearwise.aspx?RptType=5"
 RBI_BULLETIN_URL = "https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx"
+SEBI_BULLETIN_LIST_URL = "https://www.sebi.gov.in/sebiweb/home/HomeAction.do?doListing=yes&sid=4&ssid=80&smid=107"
 
 
 def _parse_float(val: Any) -> float | None:
@@ -233,8 +236,271 @@ def _extract_nsdl_yearwise_fpi(session: Any) -> ExtractorBundle:
     }
 
 
+def _month_end(year: int, month: int) -> dt.date:
+    if month == 12:
+        return dt.date(year, 12, 31)
+    return dt.date(year, month + 1, 1) - dt.timedelta(days=1)
+
+
+def _clean_pdf_num(val: Any) -> float | None:
+    """Parse PDF numbers that may contain internal spacing artifacts like '1 ,09,621.41' or '- 30,598.76'."""
+    if val is None:
+        return None
+    s = re.sub(r"\s+", "", str(val)).replace(",", "")
+    if not s or s.lower() in {"-", "na", "n/a", "nil", ".."}:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _extract_amfi_monthly_aum_pdf(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """
+    Extract official monthly AMFI Mutual Fund Summary PDFs (`am{mon}{yyyy}repo.pdf`):
+      - `AMFI_ACTIVE_MF_CASH_PCT`: (Overnight + Liquid + Money Market AUM) / Grand Total AUM * 100
+      - `AMFI_SMID_EQUITY_SHARE_PCT`: (Mid Cap + Small Cap AUM) / Sub Total II Equity AUM * 100
+      - `AMFI_EQUITY_NET_INFLOW_CR`: Sub Total II Equity Net Inflow (Rs Cr)
+      - `AMFI_TOTAL_AUM_CR`: Grand Total Industry AUM (Rs Cr)
+    """
+    page_resp = fetch_with_retry(AMFI_MONTHLY_URL, session=session, timeout=25)
+    pdf_urls = list(
+        dict.fromkeys(
+            re.findall(r"https?://portal\.amfiindia\.com/spages/am[a-z]{3}20\d{2}repo\.pdf", page_resp.text, re.I)
+        )
+    )
+    if not pdf_urls:
+        raise ValueError("AMFI monthly research page did not list any am{mon}{yyyy}repo.pdf links")
+
+    limit = 18 if mode == "backfill" else 1
+    bundles: list[ExtractorBundle] = []
+
+    for pdf_url in pdf_urls[:limit]:
+        m_fn = re.search(r"am([a-z]{3})(20\d{2})repo\.pdf", pdf_url, re.I)
+        if not m_fn:
+            continue
+        try:
+            d0 = dt.datetime.strptime(f"{m_fn.group(1)} {m_fn.group(2)}", "%b %Y").date()
+            obs_date = _month_end(d0.year, d0.month)
+        except ValueError:
+            continue
+
+        try:
+            resp = fetch_with_retry(pdf_url, session=session, timeout=30)
+            if resp.content[:4] != b"%PDF":
+                continue
+            with pdfplumber.open(io.BytesIO(resp.content)) as pdf:
+                tables = pdf.pages[0].extract_tables() or []
+            if not tables:
+                continue
+
+            cash_aum = 0.0
+            smid_aum = 0.0
+            equity_aum: float | None = None
+            equity_net_inflow: float | None = None
+            grand_total_aum: float | None = None
+
+            for tbl in tables:
+                for row in tbl:
+                    if not row or len(row) < 8:
+                        continue
+                    label = re.sub(r"\s+", " ", str(row[1] or "")).strip().lower()
+                    # Col 6 = Net Inflow/Outflow, Col 7 = Net AUM as on month-end (Rs Cr)
+                    aum = _clean_pdf_num(row[7])
+                    net_flow = _clean_pdf_num(row[6])
+                    if label in {"overnight fund", "liquid fund", "money market fund"} and aum is not None:
+                        cash_aum += aum
+                    elif label in {"mid cap fund", "small cap fund"} and aum is not None:
+                        smid_aum += aum
+                    elif label == "sub total - ii" and equity_aum is None and aum is not None:
+                        equity_aum = aum
+                        equity_net_inflow = net_flow
+                    elif label == "grand total" and aum is not None:
+                        grand_total_aum = aum
+
+            records: list[ObservationRecord] = []
+            if grand_total_aum and grand_total_aum > 0:
+                records.append(
+                    {"series_id": "AMFI_TOTAL_AUM_CR", "obs_date": obs_date, "value": round(grand_total_aum, 2), "base_year": "NA"}
+                )
+                if cash_aum > 0:
+                    records.append(
+                        {
+                            "series_id": "AMFI_ACTIVE_MF_CASH_PCT",
+                            "obs_date": obs_date,
+                            "value": round((cash_aum / grand_total_aum) * 100.0, 2),
+                            "base_year": "NA",
+                        }
+                    )
+            if equity_aum and equity_aum > 0 and smid_aum > 0:
+                records.append(
+                    {
+                        "series_id": "AMFI_SMID_EQUITY_SHARE_PCT",
+                        "obs_date": obs_date,
+                        "value": round((smid_aum / equity_aum) * 100.0, 2),
+                        "base_year": "NA",
+                    }
+                )
+            if equity_net_inflow is not None:
+                records.append(
+                    {
+                        "series_id": "AMFI_EQUITY_NET_INFLOW_CR",
+                        "obs_date": obs_date,
+                        "value": round(equity_net_inflow, 2),
+                        "base_year": "NA",
+                    }
+                )
+
+            if records:
+                bundles.append(
+                    {
+                        "filename": f"amfi_monthly_aum_{obs_date.isoformat()}.pdf",
+                        "raw_bytes": resp.content,
+                        "native_freq": "M",
+                        "records": records,
+                        "source_url": pdf_url,
+                    }
+                )
+                logger.info("AMFI Monthly AUM PDF (%s) -> %d rows", obs_date.isoformat(), len(records))
+        except Exception as exc:
+            logger.warning("Skipping AMFI monthly PDF %s: %s", pdf_url, exc)
+
+    if not bundles:
+        raise ValueError("AMFI monthly summary PDFs parsed zero cash/SMID/AUM observations")
+    return bundles
+
+
+def _extract_sebi_demat_accounts(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """
+    Extract official monthly Demat account net additions (`CDSL_NSDL_DEMAT_ADDITIONS` in lakhs)
+    and total depository tally (`SEBI_DEMAT_ACCOUNTS_CRORE`) from SEBI Monthly Bulletin PDFs.
+    """
+    list_resp = fetch_with_retry(SEBI_BULLETIN_LIST_URL, session=session, timeout=25)
+    bul_pages = list(
+        dict.fromkeys(
+            re.findall(
+                r"https://www\.sebi\.gov\.in/reports-and-statistics/publications/[^\"']+sebi-bulletin[^\"']+\.html",
+                list_resp.text,
+                re.I,
+            )
+        )
+    )
+    if not bul_pages:
+        raise ValueError("SEBI Monthly Bulletin listing page returned zero bulletin links")
+
+    limit = 12 if mode == "backfill" else 1
+    bundles: list[ExtractorBundle] = []
+
+    for bp in bul_pages[:limit]:
+        try:
+            rp = fetch_with_retry(bp, session=session, timeout=25)
+            m_pdf = re.search(r"https://www\.sebi\.gov\.in/sebi_data/attachdocs/[^\s\"'&<>]+\.pdf", rp.text, re.I)
+            if not m_pdf:
+                continue
+            pdf_url = m_pdf.group(0)
+            rpdf = fetch_with_retry(pdf_url, session=session, timeout=40)
+            if rpdf.content[:4] != b"%PDF":
+                continue
+
+            obs_date: dt.date | None = None
+            additions_lakh: float | None = None
+            total_crore: float | None = None
+
+            with pdfplumber.open(io.BytesIO(rpdf.content)) as pdf:
+                for pg in pdf.pages[4:]:
+                    txt = re.sub(r"\s+", " ", pg.extract_text() or "")
+                    if "trends in demat accounts" not in txt.lower():
+                        continue
+                    pos = txt.lower().find("trends in demat accounts")
+                    sec = txt[pos : pos + 900]
+
+                    # Reporting month ("in November 2026" / "In October 2026")
+                    m_mo = re.search(
+                        r"\bin\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})",
+                        sec,
+                        re.I,
+                    )
+                    if m_mo:
+                        d0 = dt.datetime.strptime(f"{m_mo.group(1)} {m_mo.group(2)}", "%B %Y").date()
+                        obs_date = _month_end(d0.year, d0.month)
+
+                    # Pattern A: "addition of 25.7 lakh new demat accounts"
+                    m_tot_add = re.search(r"addition\s+of\s+([\d.]+)\s+lakh\s+new\s+demat\s+accounts", sec, re.I)
+                    if m_tot_add:
+                        additions_lakh = _parse_float(m_tot_add.group(1))
+                    else:
+                        # Pattern B: "5.1 lakh net demat accounts were added with NSDL while CDSL added 28.5 lakh"
+                        m_split = re.search(
+                            r"([\d.]+)\s+lakh\s+net\s+demat\s+accounts\s+were\s+added\s+with\s+NSDL\s+while\s+CDSL\s+added\s+([\d.]+)\s+lakh",
+                            sec,
+                            re.I,
+                        )
+                        if m_split:
+                            n_val = _parse_float(m_split.group(1))
+                            c_val = _parse_float(m_split.group(2))
+                            if n_val is not None and c_val is not None:
+                                additions_lakh = round(n_val + c_val, 2)
+                        else:
+                            # Pattern C: "NSDL and CDSL added 4.0 lakh and 21.6 lakh"
+                            m_both = re.search(
+                                r"NSDL\s+and\s+CDSL\s+added\s+([\d.]+)\s+lakh\s+and\s+([\d.]+)\s+lakh",
+                                sec,
+                                re.I,
+                            )
+                            if m_both:
+                                n_val = _parse_float(m_both.group(1))
+                                c_val = _parse_float(m_both.group(2))
+                                if n_val is not None and c_val is not None:
+                                    additions_lakh = round(n_val + c_val, 2)
+
+                    m_tally = re.search(r"(?:stood at|reached|tally of)\s+([\d.]+)\s+crore", sec, re.I)
+                    if m_tally:
+                        total_crore = _parse_float(m_tally.group(1))
+                    break
+
+            if obs_date is None or (additions_lakh is None and total_crore is None):
+                continue
+
+            records: list[ObservationRecord] = []
+            if additions_lakh is not None:
+                records.append(
+                    {
+                        "series_id": "CDSL_NSDL_DEMAT_ADDITIONS",
+                        "obs_date": obs_date,
+                        "value": additions_lakh,
+                        "base_year": "NA",
+                    }
+                )
+            if total_crore is not None:
+                records.append(
+                    {
+                        "series_id": "SEBI_DEMAT_ACCOUNTS_CRORE",
+                        "obs_date": obs_date,
+                        "value": total_crore,
+                        "base_year": "NA",
+                    }
+                )
+
+            bundles.append(
+                {
+                    "filename": f"sebi_bulletin_demat_{obs_date.isoformat()}.pdf",
+                    "raw_bytes": rpdf.content,
+                    "native_freq": "M",
+                    "records": records,
+                    "source_url": pdf_url,
+                }
+            )
+            logger.info("SEBI Bulletin Demat (%s) -> add=%.2fL, total=%sCr", obs_date.isoformat(), additions_lakh or 0.0, total_crore)
+        except Exception as exc:
+            logger.warning("Skipping SEBI Bulletin %s: %s", bp, exc)
+
+    if not bundles:
+        raise ValueError("SEBI Monthly Bulletin PDFs parsed zero Demat account observations")
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Run AMFI Daily NAV, NSDL Daily & Historical FPI, and RBI Table 31 New Capital Issues."""
+    """Run AMFI Daily NAV, AMFI Monthly AUM/Cash/SMID, SEBI Monthly Demat, NSDL Daily & Historical FPI, and RBI Table 31."""
     session = build_session()
     session.verify = False
     bundles: list[ExtractorBundle] = []
@@ -242,14 +508,16 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
 
     try:
         tasks = [
-            ("AMFI Daily NAV", lambda: _extract_amfi_nav(session)),
-            ("NSDL Daily FPI", lambda: _extract_nsdl_fpi(session)),
-            ("NSDL Yearwise FPI History", lambda: _extract_nsdl_yearwise_fpi(session)),
-            ("RBI T31 New Capital Issues", lambda: _extract_rbi_capital_issues_t31(session)),
+            ("AMFI Daily NAV", lambda: [_extract_amfi_nav(session)]),
+            ("AMFI Monthly AUM/Cash/SMID PDF", lambda: _extract_amfi_monthly_aum_pdf(session, mode=mode)),
+            ("SEBI Bulletin Demat Accounts", lambda: _extract_sebi_demat_accounts(session, mode=mode)),
+            ("NSDL Daily FPI", lambda: [_extract_nsdl_fpi(session)]),
+            ("NSDL Yearwise FPI History", lambda: [_extract_nsdl_yearwise_fpi(session)]),
+            ("RBI T31 New Capital Issues", lambda: [_extract_rbi_capital_issues_t31(session)]),
         ]
         for name, fn in tasks:
             try:
-                bundles.append(fn())
+                bundles.extend(fn())
             except Exception as exc:
                 logger.error("nsdl_sebi_amfi sub-feed FAILED [%s]: %s", name, exc)
                 errors.append(f"{name}: {exc}")

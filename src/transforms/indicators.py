@@ -80,16 +80,16 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
         "level", "MOSPI_CPI_YOY_COMBINED_GENERAL", target_base_a="2024",
         backfill_series="FRED_INDIA_CPI_M", backfill_kind="yoy",
     ),
-    "D3_02_DAILY_FOOD_RETAIL": IndicatorSpec("level", "DCA_RETAIL_TOMATO_INR_KG"),
+    "D3_02_DAILY_FOOD_RETAIL": IndicatorSpec("level", "MOSPI_CPI_YOY_COMBINED_CONSUMER_FOOD_PRICE", target_base_a="2012"),
     "D3_03_MANDI_ARRIVALS_PRICES": IndicatorSpec("level", "AGMARKNET_MODAL_PRICE"),
     "D3_04_WPI_MFG_VS_CORE_CPI": IndicatorSpec(
         "yoy_a_minus_level_b", "EAI_WPI_MANUFACTURED", "MOSPI_CPI_YOY_COMBINED_GENERAL", "2022-23", "2024", scale=100.0
     ),
     "D3_05_SPF_1Y_CPI_FORECAST": IndicatorSpec("level", "RBI_SPF_1Y_CPI"),
     "D3_06_ADMIN_ENERGY_PASSTHROUGH": IndicatorSpec(
-        "spread_yoy_asof", "EAI_WPI_FUEL_POWER", "FRED_DCOILBRENTEU", "2011-12", "NA"
+        "spread_yoy_asof", "EAI_WPI_FUEL_POWER", "FRED_DCOILBRENTEU", "2022-23", "NA"
     ),
-    "D3_07_DOMESTIC_IND_INPUTS": IndicatorSpec("yoy", "EAI_WPI_MFG_BASIC_METALS", target_base_a="2011-12"),
+    "D3_07_DOMESTIC_IND_INPUTS": IndicatorSpec("yoy", "EAI_WPI_MFG_BASIC_METALS", target_base_a="2022-23"),
     "D3_08_CPI_IW_AL_VS_URBAN": IndicatorSpec(
         "level", "LABOUR_CPI_IW_YOY", target_base_a="2016",
         backfill_series="FRED_INDIA_CPI_M", backfill_kind="yoy",
@@ -256,6 +256,21 @@ def _yoy_periods(freq: str) -> int:
 def _delta_3m_periods(freq: str) -> int:
     primary = freq.split("/")[0].strip()
     return {"Q": 1, "M": 3, "Bi-M": 2, "W": 13, "F": 6, "D": 63, "H": 1, "A": 1}.get(primary, 3)
+
+
+def _cadence_buffer_days(freq: str) -> int:
+    """Natural reporting-interval buffer so an indicator is not flagged stale mid-cycle."""
+    primary = freq.split("/")[0].strip()
+    return {
+        "D": 5,
+        "W": 7,
+        "F": 15,
+        "M": 32,
+        "Bi-M": 62,
+        "Q": 92,
+        "H": 185,
+        "A": 366,
+    }.get(primary, 32)
 
 
 def _compute_raw_series(store: MacroStore, spec: IndicatorSpec, native_freq: str) -> pd.DataFrame:
@@ -509,7 +524,8 @@ def _enrich_gold_stats(
     out["pctile_20y"] = [_pctile(v, vals_20y_sorted) for v in out["value_latest"]]
     out["pctile_post2016"] = [_pctile(v, vals_p16_sorted) for v in out["value_latest"]]
     out["data_age_days"] = [max(0, (as_of_date - d).days) for d in out["obs_date"]]
-    out["is_stale"] = out["data_age_days"] > int(expected_lag_days)
+    stale_threshold = int(expected_lag_days) + _cadence_buffer_days(native_freq)
+    out["is_stale"] = out["data_age_days"] > stale_threshold
 
     return out[
         [

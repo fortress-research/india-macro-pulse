@@ -203,13 +203,16 @@ def _extract_wpi(*, mode: str = "daily") -> ExtractorBundle:
         raw_all: list[dict[str, Any]] = []
         records: list[ObservationRecord] = []
 
-        def _ingest_wpi_rows(rows: list[dict[str, Any]]) -> None:
+        def _ingest_wpi_rows(rows: list[dict[str, Any]], *, default_base_year: str = "2011-12") -> None:
             for row in rows:
-                mg = str(row.get("majorgroup") or "").strip().lower()
+                # 2022-23 rebased API uses snake_case (major_group, sub_group, sub_sub_group);
+                # 2011-12 legacy API uses concatenated keys (majorgroup, subgroup, sub_subgroup).
+                mg = str(row.get("major_group") or row.get("majorgroup") or "").strip().lower()
                 grp = str(row.get("group") or "").strip().lower()
-                subg = str(row.get("subgroup") or "").strip()
+                subg = str(row.get("sub_group") or row.get("subgroup") or "").strip()
+                sub_subg = str(row.get("sub_sub_group") or row.get("sub_subgroup") or "").strip()
                 item = str(row.get("item") or "").strip()
-                if subg or item:
+                if subg or sub_subg or item:
                     continue
 
                 series_id: str | None = None
@@ -236,38 +239,47 @@ def _extract_wpi(*, mode: str = "daily") -> ExtractorBundle:
                         "series_id": series_id,
                         "obs_date": obs_date,
                         "value": val,
-                        "base_year": str(row.get("base_year") or "2011-12").strip(),
+                        "base_year": str(row.get("base_year") or default_base_year).strip(),
                     }
                 )
 
-        # 1. Full 14-year history of Headline WPI (All Commodities) in 1 page (limit<=200)
-        resp = fetch_with_retry(
-            MOSPI_WPI_URL,
-            params={"major_group_code": "1000000000", "Format": "JSON", "limit": 200, "page": 1},
-            session=sess,
-            timeout=45,
-        )
-        _ingest_wpi_rows(resp.json().get("data") or [])
+        # 1. Full history of Headline WPI (All Commodities) for both 2022-23 and 2011-12 base years
+        for base_y in ("2022-23", "2011-12"):
+            resp = fetch_with_retry(
+                MOSPI_WPI_URL,
+                params={"base_year": base_y, "major_group_code": "1000000000", "Format": "JSON", "limit": 200, "page": 1},
+                session=sess,
+                timeout=45,
+            )
+            _ingest_wpi_rows(resp.json().get("data") or [], default_base_year=base_y)
 
         # 2. Major groups (Primary, Fuel & Power, Manufactured Products) & key industrial input groups
+        #    Fetch 2022-23 rebased series (live from May 2026 onward, back-calculated to 2023)
+        #    plus 2011-12 legacy history in backfill mode for seamless ratio-splicing.
         cur_year = dt.date.today().year
-        years = list(range(2016, cur_year + 1)) if mode == "backfill" else [cur_year]
-        for yr in years:
-            for page in range(1, 60):
-                resp = fetch_with_retry(
-                    MOSPI_WPI_URL,
-                    params={"year": yr, "Format": "JSON", "limit": 200, "page": page},
-                    session=sess,
-                    timeout=45,
-                )
-                payload = resp.json()
-                rows = payload.get("data") or []
-                if not rows:
-                    break
-                _ingest_wpi_rows(rows)
-                meta = payload.get("meta_data") or {}
-                if page >= int(meta.get("totalPages") or 1):
-                    break
+        base_year_plans: list[tuple[str, list[int]]] = [
+            ("2022-23", list(range(2023, cur_year + 1)) if mode == "backfill" else [cur_year - 1, cur_year]),
+        ]
+        if mode == "backfill":
+            base_year_plans.append(("2011-12", list(range(2016, cur_year + 1))))
+
+        for base_y, years in base_year_plans:
+            for yr in years:
+                for page in range(1, 100):
+                    resp = fetch_with_retry(
+                        MOSPI_WPI_URL,
+                        params={"base_year": base_y, "year": yr, "Format": "JSON", "limit": 200, "page": page},
+                        session=sess,
+                        timeout=45,
+                    )
+                    payload = resp.json()
+                    rows = payload.get("data") or []
+                    if not rows:
+                        break
+                    _ingest_wpi_rows(rows, default_base_year=base_y)
+                    meta = payload.get("meta_data") or {}
+                    if page >= int(meta.get("totalPages") or 1):
+                        break
 
         if not records:
             raise ValueError("MoSPI/EAI WPI API returned zero parseable observations")

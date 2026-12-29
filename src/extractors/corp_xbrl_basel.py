@@ -33,6 +33,7 @@ from src.extractors.base import ExtractorBundle, ObservationRecord, build_sessio
 logger = logging.getLogger(__name__)
 
 NSE_CORP_RESULTS_URL = "https://www.nseindia.com/api/corporates-financial-results"
+NSE_INTEGRATED_FILING_URL = "https://www.nseindia.com/api/integrated-filing-results"
 NSE_SHAREHOLDING_URL = "https://www.nseindia.com/api/corporate-share-holdings-master"
 NSE_ANNOUNCEMENTS_URL = "https://www.nseindia.com/api/corporate-announcements"
 
@@ -176,6 +177,90 @@ def parse_concall_transcript_pdf(raw_bytes: bytes, *, obs_date: dt.date | None =
     ]
 
 
+def _fetch_symbol_xbrl_filings(
+    session: Any,
+    sym: str,
+    *,
+    is_bank: bool,
+    annual_only: bool = False,
+    limit: int = 1,
+) -> list[tuple[dt.date, str]]:
+    """
+    Collect up to `limit` newest (obs_date, xbrl_url) pairs for `sym`.
+    Queries NSE's SEBI-mandated Integrated Filing API first (2025-2026+), then
+    supplements with the legacy corporates-financial-results endpoint (<=2024)
+    when deeper backfill history is requested.
+    """
+    seen_dates: set[dt.date] = set()
+    selected: list[tuple[dt.date, str]] = []
+
+    # 1. Primary 2025-2026+ SEBI Integrated Filing (Financials) endpoint
+    try:
+        r_if = fetch_with_retry(
+            NSE_INTEGRATED_FILING_URL,
+            params={"index": "equities", "symbol": sym},
+            session=session,
+            timeout=25,
+        )
+        payload = r_if.json()
+        if_rows = payload.get("data") if isinstance(payload, dict) else payload
+        if isinstance(if_rows, list) and if_rows:
+            fin_rows = [
+                f
+                for f in if_rows
+                if f.get("xbrl")
+                and "GOVERNANCE" not in str(f.get("xbrl") or "").upper()
+                and str(f.get("consolidated") or "").strip()
+            ]
+            if is_bank:
+                pref = [f for f in fin_rows if str(f.get("consolidated") or "").lower() != "consolidated"]
+            else:
+                pref = [f for f in fin_rows if str(f.get("consolidated") or "").lower() == "consolidated"]
+            pool = pref if pref else fin_rows
+            for f in pool:
+                d = _parse_nse_date(str(f.get("qe_Date") or ""))
+                u = str(f.get("xbrl") or "").strip()
+                if not d or not u or d in seen_dates:
+                    continue
+                if annual_only and d.month != 3:
+                    continue
+                seen_dates.add(d)
+                selected.append((d, u))
+                if len(selected) >= limit:
+                    return selected
+    except Exception as exc:
+        logger.debug("Integrated Filing API skipped for %s: %s", sym, exc)
+
+    # 2. Legacy NSE corporates-financial-results endpoint (pre-2025 backfill)
+    try:
+        r_leg = fetch_with_retry(
+            NSE_CORP_RESULTS_URL,
+            params={"index": "equities", "symbol": sym, "period": "Annual" if annual_only else "Quarterly"},
+            session=session,
+            timeout=25,
+        )
+        filings = r_leg.json()
+        if isinstance(filings, list) and filings:
+            if is_bank:
+                pref = [f for f in filings if str(f.get("consolidated", "")).lower() != "consolidated" and f.get("xbrl")]
+            else:
+                pref = [f for f in filings if str(f.get("consolidated", "")).lower() == "consolidated" and f.get("xbrl")]
+            pool = pref if pref else [f for f in filings if f.get("xbrl")]
+            for f in pool:
+                d = _parse_nse_date(str(f.get("toDate") or ""))
+                u = str(f.get("xbrl") or "").strip()
+                if not d or not u or d in seen_dates:
+                    continue
+                seen_dates.add(d)
+                selected.append((d, u))
+                if len(selected) >= limit:
+                    break
+    except Exception as exc:
+        logger.debug("Legacy corporate results skipped for %s: %s", sym, exc)
+
+    return selected
+
+
 def extract(
     mode: str = "daily",
     *,
@@ -197,33 +282,21 @@ def extract(
     agg_by_quarter: dict[dt.date, dict[str, float]] = {}
 
     try:
-        for sym in target_symbols:
-            resp = fetch_with_retry(
-                NSE_CORP_RESULTS_URL,
-                params={"index": "equities", "symbol": sym, "period": "Quarterly"},
-                session=session,
-                timeout=25,
-            )
-            filings = resp.json()
-            if not isinstance(filings, list) or not filings:
-                continue
+        try:
+            session.get("https://www.nseindia.com/", timeout=15)
+        except Exception:
+            pass
 
-            # Banks report RBI-mandated GNPA % & CET1 % on Standalone XBRL filings; non-banks use Consolidated
-            if sym in BANK_SYMBOLS:
-                pref = [f for f in filings if str(f.get("consolidated", "")).lower() != "consolidated" and f.get("xbrl")]
-            else:
-                pref = [f for f in filings if str(f.get("consolidated", "")).lower() == "consolidated" and f.get("xbrl")]
-            pool = pref if pref else [f for f in filings if f.get("xbrl")]
-            seen_dates: set[dt.date] = set()
-            selected: list[tuple[dt.date, str]] = []
-            for f in pool:
-                d = _parse_nse_date(str(f.get("toDate") or ""))
-                u = str(f.get("xbrl") or "").strip()
-                if d and u and d not in seen_dates:
-                    seen_dates.add(d)
-                    selected.append((d, u))
-                if len(selected) >= quarters_per_symbol:
-                    break
+        for sym in target_symbols:
+            selected = _fetch_symbol_xbrl_filings(
+                session,
+                sym,
+                is_bank=(sym in BANK_SYMBOLS),
+                annual_only=False,
+                limit=quarters_per_symbol,
+            )
+            if not selected:
+                continue
 
             for obs_date, xbrl_url in selected:
                 try:
@@ -354,27 +427,13 @@ def extract(
         ann_raw: list[dict[str, Any]] = []
         for sym in core_symbols:
             try:
-                r_ann = fetch_with_retry(
-                    NSE_CORP_RESULTS_URL,
-                    params={"index": "equities", "symbol": sym, "period": "Annual"},
-                    session=ann_session,
-                    timeout=25,
+                picked = _fetch_symbol_xbrl_filings(
+                    ann_session,
+                    sym,
+                    is_bank=False,
+                    annual_only=True,
+                    limit=ann_years,
                 )
-                filings = r_ann.json()
-                if not isinstance(filings, list):
-                    continue
-                cons = [f for f in filings if str(f.get("consolidated", "")).lower() == "consolidated" and f.get("xbrl")]
-                pool = cons if cons else [f for f in filings if f.get("xbrl")]
-                seen_ann: set[dt.date] = set()
-                picked: list[tuple[dt.date, str]] = []
-                for f in pool:
-                    d = _parse_nse_date(str(f.get("toDate") or ""))
-                    u = str(f.get("xbrl") or "").strip()
-                    if d and u and d not in seen_ann:
-                        seen_ann.add(d)
-                        picked.append((d, u))
-                    if len(picked) >= ann_years:
-                        break
                 for obs_date, xbrl_url in picked:
                     try:
                         xr = fetch_with_retry(xbrl_url, session=ann_session, timeout=25)
