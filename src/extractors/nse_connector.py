@@ -50,6 +50,38 @@ NSE_IND_CLOSE_URL_TMPL = "https://nsearchives.nseindia.com/content/indices/ind_c
 NSE_MA_URL_TMPL = "https://nsearchives.nseindia.com/archives/equities/mkt/MA{ddmmyy}.csv"
 
 POLITE_DELAY_SECONDS = 0.4
+ARCHIVE_POLITE_DELAY_SECONDS = 0.15
+NSE_ARCHIVE_TIMEOUT_SECONDS = 15
+NSE_HISTORY_START_YEAR = 2016
+
+
+def _month_end_candidate_weekdays(year: int, month: int, limit: int = 4) -> list[dt.date]:
+    """Return up to the last `limit` weekdays of (year, month) in descending order."""
+    if month == 12:
+        cur = dt.date(year, 12, 31)
+    else:
+        cur = dt.date(year, month + 1, 1) - dt.timedelta(days=1)
+    out: list[dt.date] = []
+    while len(out) < limit and cur.month == month:
+        if cur.weekday() < 5:
+            out.append(cur)
+        cur -= dt.timedelta(days=1)
+    return out
+
+
+def _historical_month_range(start_year: int, end_before_date: dt.date) -> list[tuple[int, int]]:
+    """Return (year, month) tuples from Jan `start_year` through the month before `end_before_date`."""
+    end_ym = (end_before_date.year, end_before_date.month)
+    months: list[tuple[int, int]] = []
+    yr, mo = start_year, 1
+    while (yr, mo) < end_ym:
+        months.append((yr, mo))
+        if mo == 12:
+            yr += 1
+            mo = 1
+        else:
+            mo += 1
+    return months
 
 
 def _parse_nse_date(date_str: str) -> dt.date | None:
@@ -541,19 +573,28 @@ def _parse_ind_close_csv(raw_bytes: bytes, fallback_date: dt.date) -> list[Obser
 
 
 def _extract_public_index_archive(session: requests.Session, *, mode: str) -> list[ExtractorBundle]:
-    """Backfill up to 250 trading days (~1Y) of official NSE index close/PE/PB/DY CSVs."""
+    """
+    Fetch official NSE index close/PE/PB/DY CSVs (`ind_close_all_{ddmmyyyy}.csv`).
+      - `daily` mode: latest trading day (checks up to 5 recent weekdays).
+      - `backfill` mode: ~250 recent trading days (~1Y daily) PLUS a 10-year month-end
+        historical archive loop (Jan 2016 through the month prior to the recent window).
+    """
     lookback = 250 if mode == "backfill" else 5
+    recent_days = recent_weekdays(lookback)
     bundles: list[ExtractorBundle] = []
-    for day in recent_weekdays(lookback):
+    seen_dates: set[dt.date] = set()
+
+    for day in recent_days:
         ddmmyyyy = day.strftime("%d%m%Y")
         url = NSE_IND_CLOSE_URL_TMPL.format(ddmmyyyy=ddmmyyyy)
         try:
-            resp = session.get(url, timeout=20)
+            resp = session.get(url, timeout=NSE_ARCHIVE_TIMEOUT_SECONDS)
             if resp.status_code == 404:
                 continue
             resp.raise_for_status()
             records = _parse_ind_close_csv(resp.content, fallback_date=day)
             if records:
+                seen_dates.add(day)
                 bundles.append(
                     {
                         "filename": f"ind_close_all_{ddmmyyyy}.csv",
@@ -567,7 +608,44 @@ def _extract_public_index_archive(session: requests.Session, *, mode: str) -> li
                     break
         except requests.RequestException as exc:
             logger.warning("NSE ind_close_all fetch failed for %s: %s", day.isoformat(), exc)
-        time.sleep(0.15)
+        time.sleep(ARCHIVE_POLITE_DELAY_SECONDS)
+
+    if mode == "backfill" and recent_days:
+        earliest_recent = min(recent_days)
+        start_year = max(NSE_HISTORY_START_YEAR, dt.date.today().year - 10)
+        hist_months = _historical_month_range(start_year, earliest_recent)
+        hist_count = 0
+        for yr, mo in hist_months:
+            for day in _month_end_candidate_weekdays(yr, mo, limit=4):
+                if day in seen_dates:
+                    break
+                ddmmyyyy = day.strftime("%d%m%Y")
+                url = NSE_IND_CLOSE_URL_TMPL.format(ddmmyyyy=ddmmyyyy)
+                try:
+                    resp = session.get(url, timeout=NSE_ARCHIVE_TIMEOUT_SECONDS)
+                    time.sleep(ARCHIVE_POLITE_DELAY_SECONDS)
+                    if resp.status_code == 404:
+                        continue
+                    resp.raise_for_status()
+                    records = _parse_ind_close_csv(resp.content, fallback_date=day)
+                    if records:
+                        seen_dates.add(day)
+                        bundles.append(
+                            {
+                                "filename": f"ind_close_all_{ddmmyyyy}.csv",
+                                "raw_bytes": resp.content,
+                                "native_freq": "D",
+                                "records": records,
+                                "source_url": url,
+                            }
+                        )
+                        hist_count += 1
+                        break
+                except requests.RequestException as exc:
+                    logger.warning("NSE historical ind_close_all fetch failed for %s: %s", day.isoformat(), exc)
+                    time.sleep(ARCHIVE_POLITE_DELAY_SECONDS)
+        logger.info("NSE historical ind_close_all month-end archive captured %d/%d months", hist_count, len(hist_months))
+
     return bundles
 
 
@@ -584,19 +662,28 @@ def _parse_ma_mcap_csv(raw_bytes: bytes, fallback_date: dt.date) -> list[Observa
 
 
 def _extract_public_mcap_archive(session: requests.Session, *, mode: str) -> list[ExtractorBundle]:
-    """Backfill up to 250 trading days (~1Y) of daily NSE Total Market Cap (Rs Cr) from MA{ddmmyy}.csv."""
+    """
+    Fetch official NSE Total Market Cap (Rs Cr) from `MA{ddmmyy}.csv`.
+      - `daily` mode: latest trading day (checks up to 5 recent weekdays).
+      - `backfill` mode: ~250 recent trading days (~1Y daily) PLUS a 10-year month-end
+        historical archive loop (Jan 2016 through the month prior to the recent window).
+    """
     lookback = 250 if mode == "backfill" else 5
+    recent_days = recent_weekdays(lookback)
     bundles: list[ExtractorBundle] = []
-    for day in recent_weekdays(lookback):
+    seen_dates: set[dt.date] = set()
+
+    for day in recent_days:
         ddmmyy = day.strftime("%d%m%y")
         url = NSE_MA_URL_TMPL.format(ddmmyy=ddmmyy)
         try:
-            resp = session.get(url, timeout=20)
+            resp = session.get(url, timeout=NSE_ARCHIVE_TIMEOUT_SECONDS)
             if resp.status_code == 404:
                 continue
             resp.raise_for_status()
             records = _parse_ma_mcap_csv(resp.content, fallback_date=day)
             if records:
+                seen_dates.add(day)
                 bundles.append(
                     {
                         "filename": f"MA{ddmmyy}.csv",
@@ -610,7 +697,44 @@ def _extract_public_mcap_archive(session: requests.Session, *, mode: str) -> lis
                     break
         except requests.RequestException as exc:
             logger.warning("NSE MA mcap fetch failed for %s: %s", day.isoformat(), exc)
-        time.sleep(0.15)
+        time.sleep(ARCHIVE_POLITE_DELAY_SECONDS)
+
+    if mode == "backfill" and recent_days:
+        earliest_recent = min(recent_days)
+        start_year = max(NSE_HISTORY_START_YEAR, dt.date.today().year - 10)
+        hist_months = _historical_month_range(start_year, earliest_recent)
+        hist_count = 0
+        for yr, mo in hist_months:
+            for day in _month_end_candidate_weekdays(yr, mo, limit=4):
+                if day in seen_dates:
+                    break
+                ddmmyy = day.strftime("%d%m%y")
+                url = NSE_MA_URL_TMPL.format(ddmmyy=ddmmyy)
+                try:
+                    resp = session.get(url, timeout=NSE_ARCHIVE_TIMEOUT_SECONDS)
+                    time.sleep(ARCHIVE_POLITE_DELAY_SECONDS)
+                    if resp.status_code == 404:
+                        continue
+                    resp.raise_for_status()
+                    records = _parse_ma_mcap_csv(resp.content, fallback_date=day)
+                    if records:
+                        seen_dates.add(day)
+                        bundles.append(
+                            {
+                                "filename": f"MA{ddmmyy}.csv",
+                                "raw_bytes": resp.content,
+                                "native_freq": "D",
+                                "records": records,
+                                "source_url": url,
+                            }
+                        )
+                        hist_count += 1
+                        break
+                except requests.RequestException as exc:
+                    logger.warning("NSE historical MA mcap fetch failed for %s: %s", day.isoformat(), exc)
+                    time.sleep(ARCHIVE_POLITE_DELAY_SECONDS)
+        logger.info("NSE historical MA mcap month-end archive captured %d/%d months", hist_count, len(hist_months))
+
     return bundles
 
 

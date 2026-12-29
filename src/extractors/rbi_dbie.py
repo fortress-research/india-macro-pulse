@@ -68,12 +68,57 @@ def _month_end(year: int, month: int) -> dt.date:
     return dt.date(year, month + 1, 1) - dt.timedelta(days=1)
 
 
-def _find_table_url(bulletin_html: str, table_prefix: str) -> str:
-    pat = rf"https?://rbidocs\.rbi\.org\.in/rdocs/Bulletin/DOCs/{re.escape(table_prefix)}T_[^\s\"'<>]+\.xlsx"
-    m = re.search(pat, bulletin_html, re.I)
-    if not m:
-        raise ValueError(f"RBI Bulletin Table {table_prefix} XLSX link not found")
-    return m.group(0)
+def _prev_month_end(d: dt.date, months_back: int = 1) -> dt.date:
+    yr, mo = d.year, d.month
+    for _ in range(months_back):
+        mo -= 1
+        if mo == 0:
+            mo = 12
+            yr -= 1
+    return _month_end(yr, mo)
+
+
+def _normalize_row_label(raw: Any) -> str:
+    """Normalize row label text (whitespace + optional dot after leading section number)."""
+    s = re.sub(r"\s+", " ", str(raw)).strip().lower()
+    return re.sub(r"^(\d+)\s+", r"\1. ", s)
+
+
+def _find_table_url(
+    bulletin_html: str,
+    table_prefix: str,
+    *,
+    title_keywords: tuple[str, ...] = (),
+    exclude_keywords: tuple[str, ...] = (),
+    fallback_prefixes: tuple[str, ...] = (),
+) -> str:
+    """
+    Locate an RBI Bulletin Current Statistics XLSX URL.
+    Matches by HTML table row title first (immune to 2022-2025 vs 2026 table renumbering),
+    then falls back to exact table number prefix(es).
+    """
+    if title_keywords:
+        try:
+            doc = lhtml.fromstring(bulletin_html)
+            for tr in doc.xpath("//tr"):
+                hrefs = tr.xpath(
+                    ".//a[contains(@href, 'rbidocs.rbi.org.in/rdocs/Bulletin/DOCs/') "
+                    "and (contains(@href, '.XLSX') or contains(@href, '.xlsx'))]/@href"
+                )
+                if not hrefs:
+                    continue
+                row_txt = re.sub(r"\s+", " ", " ".join(tr.xpath(".//text()"))).strip().lower()
+                if all(k in row_txt for k in title_keywords) and not any(ex in row_txt for ex in exclude_keywords):
+                    return hrefs[0]
+        except Exception:
+            pass
+
+    for pref in (table_prefix, *fallback_prefixes):
+        pat = rf"https?://rbidocs\.rbi\.org\.in/rdocs/Bulletin/DOCs/{re.escape(pref)}T_[^\s\"'<>]+\.xlsx"
+        m = re.search(pat, bulletin_html, re.I)
+        if m:
+            return m.group(0)
+    raise ValueError(f"RBI Bulletin Table {table_prefix} XLSX link not found")
 
 
 def _has_bulletin_xlsx_tables(bulletin_html: str) -> bool:
@@ -126,7 +171,17 @@ def _load_rows(raw_bytes: bytes) -> list[tuple[Any, ...]]:
 
 
 def _detect_latest_month_date(rows: list[tuple[Any, ...]]) -> dt.date:
-    header_text = " ".join(str(c) for r in rows[:7] for c in r if c is not None)
+    # Skip datetime objects accidentally coerced by Excel (e.g. "May 27" -> 2027-05-01)
+    header_parts: list[str] = []
+    for r in rows[:7]:
+        for c in r:
+            if c is None:
+                continue
+            if isinstance(c, (dt.datetime, dt.date)):
+                header_parts.append(c.strftime("%b"))
+            else:
+                header_parts.append(str(c))
+    header_text = " ".join(header_parts)
     m_full = re.search(r"As on\s+([A-Za-z]+\s+\d{1,2},\s*20\d{2})", header_text, re.I)
     if m_full:
         try:
@@ -135,10 +190,16 @@ def _detect_latest_month_date(rows: list[tuple[Any, ...]]) -> dt.date:
             pass
     max_yr = dt.date.today().year
     yrs = [int(y) for y in re.findall(r"\b(20\d{2})\b", header_text) if 1990 <= int(y) <= max_yr]
-    mons = re.findall(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\b", header_text)
+    mons = re.findall(
+        r"\b(January|February|March|April|May|June|July|August|September|October|November|December"
+        r"|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\b",
+        header_text,
+        re.I,
+    )
     if yrs and mons:
+        mon_abbr = mons[-1][:3].title()
         try:
-            d = dt.datetime.strptime(f"{mons[-1]} {max(yrs)}", "%b %Y").date()
+            d = dt.datetime.strptime(f"{mon_abbr} {max(yrs)}", "%b %Y").date()
             cand = _month_end(d.year, d.month)
             if cand <= dt.date.today():
                 return cand
@@ -147,15 +208,15 @@ def _detect_latest_month_date(rows: list[tuple[Any, ...]]) -> dt.date:
     return dt.date.today().replace(day=1) - dt.timedelta(days=1)
 
 
-def _extract_t4a_forwards(session: Any, html: str) -> ExtractorBundle:
-    url = _find_table_url(html, "4A")
+def _extract_t4a_forwards(session: Any, html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    url = table_url or _find_table_url(html, "4A", title_keywords=("maturity breakdown", "forwards"))
     resp = fetch_with_retry(url, session=session, timeout=30)
     rows = _load_rows(resp.content)
     obs_date = _detect_latest_month_date(rows)
 
     records: list[ObservationRecord] = []
     for row in rows:
-        lbl = next((str(c).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        lbl = next((_normalize_row_label(c) for c in row[:3] if c is not None and str(c).strip()), "")
         if lbl.startswith("total"):
             nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
             if len(nums) >= 3:
@@ -175,8 +236,8 @@ def _extract_t4a_forwards(session: Any, html: str) -> ExtractorBundle:
     }
 
 
-def _extract_t6_money_stock(session: Any, html: str) -> ExtractorBundle:
-    url = _find_table_url(html, "6")
+def _extract_t6_money_stock(session: Any, html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    url = table_url or _find_table_url(html, "6", title_keywords=("money stock measures",))
     resp = fetch_with_retry(url, session=session, timeout=30)
     rows = _load_rows(resp.content)
     obs_date = _detect_latest_month_date(rows)
@@ -190,15 +251,15 @@ def _extract_t6_money_stock(session: Any, html: str) -> ExtractorBundle:
     ]
     records: list[ObservationRecord] = []
     seen: set[str] = set()
-    # Table 6 cols: [Mar31, PrevYrSep19, Aug31, Sep15, Sep30]
+    # Table 6 cols: [Mar31, PrevYrMonth, PrevMonth, CurMonthMid, CurMonthEnd]
     col_dates = [
         dt.date(obs_date.year - 1, obs_date.month, min(19, obs_date.day)),
-        _month_end(obs_date.year if obs_date.month > 1 else obs_date.year - 1, obs_date.month - 1 if obs_date.month > 1 else 12),
+        _prev_month_end(obs_date, 1),
         dt.date(obs_date.year, obs_date.month, 15),
         obs_date,
     ]
     for row in rows:
-        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        lbl = next((_normalize_row_label(c) for c in row[:3] if c is not None and str(c).strip()), "")
         for prefix, s_id in targets:
             if (lbl.startswith(prefix) or (prefix == "time deposits with banks" and prefix in lbl)) and s_id not in seen:
                 nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
@@ -225,11 +286,12 @@ def _extract_t6_money_stock(session: Any, html: str) -> ExtractorBundle:
     }
 
 
-def _extract_t11_reserve_money(session: Any, html: str) -> ExtractorBundle:
-    url = _find_table_url(html, "11")
+def _extract_t11_reserve_money(session: Any, html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    url = table_url or _find_table_url(html, "11", title_keywords=("reserve money", "components"))
     resp = fetch_with_retry(url, session=session, timeout=30)
     rows = _load_rows(resp.content)
     obs_date = _detect_latest_month_date(rows)
+    prev_m = _prev_month_end(obs_date, 1)
 
     targets = [
         ("reserve money", "RBI_M0_RESERVE_MONEY_CR"),
@@ -239,12 +301,15 @@ def _extract_t11_reserve_money(session: Any, html: str) -> ExtractorBundle:
     records: list[ObservationRecord] = []
     seen: set[str] = set()
     for row in rows:
-        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        lbl = next((_normalize_row_label(c) for c in row[:3] if c is not None and str(c).strip()), "")
         for prefix, s_id in targets:
             if lbl.startswith(prefix) and s_id not in seen:
                 nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
                 if nums:
                     records.append({"series_id": s_id, "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+                    # In 5-col fortnightly layout [Mar31, PrevYr, PrevMonth, CurMid, CurEnd], nums[2] is prev_m
+                    if len(nums) == 5:
+                        records.append({"series_id": s_id, "obs_date": prev_m, "value": nums[2], "base_year": "NA"})
                     seen.add(s_id)
                     if s_id == "RBI_CIC_WEEKLY" and len(nums) >= 5 and nums[1] > 0:
                         yoy = round(((nums[-1] / nums[1]) - 1.0) * 100.0, 3)
@@ -262,21 +327,22 @@ def _extract_t11_reserve_money(session: Any, html: str) -> ExtractorBundle:
     }
 
 
-def _extract_t15_sectoral_credit(session: Any, html: str) -> ExtractorBundle:
-    url = _find_table_url(html, "15")
+def _extract_t15_sectoral_credit(session: Any, html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    url = table_url or _find_table_url(html, "15", title_keywords=("deployment of gross bank credit by major sectors",))
     resp = fetch_with_retry(url, session=session, timeout=30)
     rows = _load_rows(resp.content)
     obs_date = _detect_latest_month_date(rows)
+    prev_m = _prev_month_end(obs_date, 1)
 
-    # Row nums: [Mar31, PrevYrSep, Aug, Sep, FY_growth%, YoY_growth%]
+    # Row nums: [Mar31, PrevYrMonth, PrevMonth, CurrMonth, FY_growth%, YoY_growth%]
     targets = [
-        ("i. bank credit", "RBI_TOTAL_BANK_CREDIT_CR", "RBI_TOTAL_BANK_CREDIT_YOY"),
-        ("iii. non-food credit", "RBI_NON_FOOD_CREDIT_CR", "RBI_NON_FOOD_CREDIT_YOY"),
-        ("2. industry", "RBI_CREDIT_MANUFACTURING", "RBI_CREDIT_INDUSTRY_YOY"),
-        ("2.1 micro and small", "RBI_CREDIT_MICRO_SMALL_CR", "RBI_CREDIT_MICRO_SMALL_YOY"),
-        ("3. services", "RBI_CREDIT_SERVICES_CR", "RBI_CREDIT_SERVICES_YOY"),
-        ("non-banking financial", "RBI_CREDIT_NBFC_CR", "RBI_CREDIT_NBFC_YOY"),
-        ("4. personal loans", "RBI_CREDIT_PERSONAL_CR", "RBI_CREDIT_PERSONAL_YOY"),
+        (("i. bank credit", "i. gross bank credit"), "RBI_TOTAL_BANK_CREDIT_CR", "RBI_TOTAL_BANK_CREDIT_YOY"),
+        (("iii. non-food credit",), "RBI_NON_FOOD_CREDIT_CR", "RBI_NON_FOOD_CREDIT_YOY"),
+        (("2. industry",), "RBI_CREDIT_MANUFACTURING", "RBI_CREDIT_INDUSTRY_YOY"),
+        (("2.1 micro and small",), "RBI_CREDIT_MICRO_SMALL_CR", "RBI_CREDIT_MICRO_SMALL_YOY"),
+        (("3. services",), "RBI_CREDIT_SERVICES_CR", "RBI_CREDIT_SERVICES_YOY"),
+        (("non-banking financial",), "RBI_CREDIT_NBFC_CR", "RBI_CREDIT_NBFC_YOY"),
+        (("4. personal loans",), "RBI_CREDIT_PERSONAL_CR", "RBI_CREDIT_PERSONAL_YOY"),
     ]
     records: list[ObservationRecord] = []
     seen: set[str] = set()
@@ -284,11 +350,16 @@ def _extract_t15_sectoral_credit(session: Any, html: str) -> ExtractorBundle:
     personal_yoy: float | None = None
 
     for row in rows:
-        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
-        for prefix, cr_id, yoy_id in targets:
-            if (lbl.startswith(prefix) or (prefix == "non-banking financial" and prefix in lbl)) and cr_id not in seen:
+        lbl = next((_normalize_row_label(c) for c in row[:3] if c is not None and str(c).strip()), "")
+        for prefixes, cr_id, yoy_id in targets:
+            matched = any(
+                lbl.startswith(p) or (p == "non-banking financial" and p in lbl)
+                for p in prefixes
+            )
+            if matched and cr_id not in seen:
                 nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
                 if len(nums) >= 6:
+                    records.append({"series_id": cr_id, "obs_date": prev_m, "value": nums[2], "base_year": "NA"})
                     records.append({"series_id": cr_id, "obs_date": obs_date, "value": nums[3], "base_year": "NA"})
                     records.append({"series_id": yoy_id, "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
                     seen.add(cr_id)
@@ -319,11 +390,14 @@ def _extract_t15_sectoral_credit(session: Any, html: str) -> ExtractorBundle:
     }
 
 
-def _extract_t33_fx_reserves(session: Any, html: str) -> ExtractorBundle:
-    url = _find_table_url(html, "33")
+def _extract_t33_fx_reserves(session: Any, html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    url = table_url or _find_table_url(
+        html, "33", title_keywords=("foreign exchange reserves",), fallback_prefixes=("32",)
+    )
     resp = fetch_with_retry(url, session=session, timeout=30)
     rows = _load_rows(resp.content)
     obs_date = _detect_latest_month_date(rows)
+    prev_m = _prev_month_end(obs_date, 1)
 
     records: list[ObservationRecord] = []
     current_section: str | None = None
@@ -332,7 +406,7 @@ def _extract_t33_fx_reserves(session: Any, html: str) -> ExtractorBundle:
         non_empty = [str(c).strip() for c in row[:4] if c is not None and str(c).strip()]
         if not non_empty:
             continue
-        first_l = non_empty[0].lower()
+        first_l = _normalize_row_label(non_empty[0])
         if first_l.startswith("1. total reserves"):
             current_section = "RBI_FX_RESERVES_USD_BN"
         elif first_l.startswith("1.1 foreign currency"):
@@ -343,7 +417,9 @@ def _extract_t33_fx_reserves(session: Any, html: str) -> ExtractorBundle:
         if current_section and current_section not in seen and any("us $ million" in x.lower() for x in non_empty):
             nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
             if nums:
-                # Convert US$ Million -> US$ Billion
+                # Convert US$ Million -> US$ Billion; nums[1] is prior-month end week, nums[-1] is latest week
+                if len(nums) >= 3:
+                    records.append({"series_id": current_section, "obs_date": prev_m, "value": round(nums[1] / 1000.0, 3), "base_year": "NA"})
                 records.append({"series_id": current_section, "obs_date": obs_date, "value": round(nums[-1] / 1000.0, 3), "base_year": "NA"})
                 seen.add(current_section)
                 current_section = None
@@ -359,24 +435,36 @@ def _extract_t33_fx_reserves(session: Any, html: str) -> ExtractorBundle:
     }
 
 
-def _extract_t37_reer_neer(session: Any, html: str) -> ExtractorBundle:
-    url = _find_table_url(html, "37")
+def _extract_t37_reer_neer(session: Any, html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    url = table_url or _find_table_url(
+        html, "37", title_keywords=("real effective exchange rate",), fallback_prefixes=("36",)
+    )
     resp = fetch_with_retry(url, session=session, timeout=30)
     rows = _load_rows(resp.content)
     obs_date = _detect_latest_month_date(rows)
+    prev_m = _prev_month_end(obs_date, 1)
+    prev_yr = _month_end(obs_date.year - 1, obs_date.month)
 
     records: list[ObservationRecord] = []
     seen: set[str] = set()
     for row in rows:
-        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        lbl = next((_normalize_row_label(c) for c in row[:3] if c is not None and str(c).strip()), "")
         if lbl.startswith("1.1 neer") and "RBI_NEER_40CCY" not in seen:
             nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
-            if nums:
+            if len(nums) >= 5:
+                for d_pt, val in zip((prev_yr, prev_m, obs_date), nums[-3:]):
+                    records.append({"series_id": "RBI_NEER_40CCY", "obs_date": d_pt, "value": val, "base_year": "2015-16"})
+                seen.add("RBI_NEER_40CCY")
+            elif nums:
                 records.append({"series_id": "RBI_NEER_40CCY", "obs_date": obs_date, "value": nums[-1], "base_year": "2015-16"})
                 seen.add("RBI_NEER_40CCY")
         elif lbl.startswith("1.2 reer") and "RBI_REER_40CCY" not in seen:
             nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
-            if nums:
+            if len(nums) >= 5:
+                for d_pt, val in zip((prev_yr, prev_m, obs_date), nums[-3:]):
+                    records.append({"series_id": "RBI_REER_40CCY", "obs_date": d_pt, "value": val, "base_year": "2015-16"})
+                seen.add("RBI_REER_40CCY")
+            elif nums:
                 records.append({"series_id": "RBI_REER_40CCY", "obs_date": obs_date, "value": nums[-1], "base_year": "2015-16"})
                 seen.add("RBI_REER_40CCY")
 
@@ -391,24 +479,37 @@ def _extract_t37_reer_neer(session: Any, html: str) -> ExtractorBundle:
     }
 
 
-def _extract_t40_bop(session: Any, html: str) -> ExtractorBundle:
-    url = _find_table_url(html, "40")
+def _extract_t40_bop(session: Any, html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    url = table_url or _find_table_url(
+        html,
+        "40",
+        title_keywords=("overall balance of payments", "us"),
+        exclude_keywords=("crore",),
+        fallback_prefixes=("38",),
+    )
     resp = fetch_with_retry(url, session=session, timeout=30)
     rows = _load_rows(resp.content)
     obs_date = _detect_latest_month_date(rows)
+    prev_yr_q = _month_end(obs_date.year - 1, obs_date.month)
 
     records: list[ObservationRecord] = []
     seen: set[str] = set()
     for row in rows:
-        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        lbl = next((_normalize_row_label(c) for c in row[:3] if c is not None and str(c).strip()), "")
         if lbl.startswith("1. current account") and "RBI_CAD_USD_MN" not in seen:
             nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
-            if nums:
+            if len(nums) >= 6:
+                records.append({"series_id": "RBI_CAD_USD_MN", "obs_date": prev_yr_q, "value": nums[2], "base_year": "NA"})
+                records.append({"series_id": "RBI_CAD_USD_MN", "obs_date": obs_date, "value": nums[5], "base_year": "NA"})
+                seen.add("RBI_CAD_USD_MN")
+            elif nums:
                 records.append({"series_id": "RBI_CAD_USD_MN", "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
                 seen.add("RBI_CAD_USD_MN")
         elif lbl.startswith("1.2.1 services") and "RBI_SERVICES_EXPORTS_USD_MN" not in seen:
             nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
             if len(nums) >= 6:
+                records.append({"series_id": "RBI_SERVICES_EXPORTS_USD_MN", "obs_date": prev_yr_q, "value": nums[0], "base_year": "NA"})
+                records.append({"series_id": "RBI_SERVICES_NET_USD_MN", "obs_date": prev_yr_q, "value": nums[2], "base_year": "NA"})
                 records.append({"series_id": "RBI_SERVICES_EXPORTS_USD_MN", "obs_date": obs_date, "value": nums[3], "base_year": "NA"})
                 records.append({"series_id": "RBI_SERVICES_NET_USD_MN", "obs_date": obs_date, "value": nums[5], "base_year": "NA"})
                 seen.add("RBI_SERVICES_EXPORTS_USD_MN")
@@ -424,19 +525,21 @@ def _extract_t40_bop(session: Any, html: str) -> ExtractorBundle:
     }
 
 
-def _extract_t19c_cpi_2024(session: Any, html: str) -> ExtractorBundle:
+def _extract_t19c_cpi_2024(session: Any, html: str, *, table_url: str | None = None) -> ExtractorBundle:
     """Parse RBI Bulletin Table 19(c): All-India Combined CPI (Base 2024=100) for 2025-2026 freshness."""
-    url = _find_table_url(html, "19C")
+    url = table_url or _find_table_url(
+        html, "19C", title_keywords=("consumer price index", "2024=100", "combined")
+    )
     resp = fetch_with_retry(url, session=session, timeout=30)
     rows = _load_rows(resp.content)
     obs_date = _detect_latest_month_date(rows)
-    prev_m = _month_end(obs_date.year if obs_date.month > 1 else obs_date.year - 1, obs_date.month - 1 if obs_date.month > 1 else 12)
+    prev_m = _prev_month_end(obs_date, 1)
     prev_yr = _month_end(obs_date.year - 1, obs_date.month)
     prev_yr_m = _month_end(prev_m.year - 1, prev_m.month)
 
     records: list[ObservationRecord] = []
     for row in rows:
-        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        lbl = next((_normalize_row_label(c) for c in row[:3] if c is not None and str(c).strip()), "")
         if "all india general cpi" in lbl:
             # nums: [Weight(100), FY25-26, Sep25, Oct25, Sep26, Oct26, YoY_Sep26, YoY_Oct26]
             nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
@@ -462,13 +565,15 @@ def _extract_t19c_cpi_2024(session: Any, html: str) -> ExtractorBundle:
     }
 
 
-def _extract_t20_other_cpi(session: Any, html: str) -> ExtractorBundle:
-    """Parse RBI Bulletin Table 20: Labour Bureau CPI-IW, CPI-AL, CPI-RL (2025-2026)."""
-    url = _find_table_url(html, "20")
+def _extract_t20_other_cpi(session: Any, html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    """Parse RBI Bulletin Table 20 (or 19 in 2022-2025): Labour Bureau CPI-IW, CPI-AL, CPI-RL."""
+    url = table_url or _find_table_url(
+        html, "20", title_keywords=("other consumer price indices",), fallback_prefixes=("19",)
+    )
     resp = fetch_with_retry(url, session=session, timeout=30)
     rows = _load_rows(resp.content)
     obs_date = _detect_latest_month_date(rows)
-    prev_m = _month_end(obs_date.year if obs_date.month > 1 else obs_date.year - 1, obs_date.month - 1 if obs_date.month > 1 else 12)
+    prev_m = _prev_month_end(obs_date, 1)
     prev_yr = _month_end(obs_date.year - 1, obs_date.month)
 
     targets = [
@@ -478,12 +583,18 @@ def _extract_t20_other_cpi(session: Any, html: str) -> ExtractorBundle:
     ]
     records: list[ObservationRecord] = []
     for row in rows:
-        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
-        for prefix, s_id, base_y, yoy_id in targets:
+        label_idx = next((i for i, c in enumerate(row[:3]) if c is not None and str(c).strip()), None)
+        if label_idx is None:
+            continue
+        lbl = _normalize_row_label(row[label_idx])
+        for prefix, s_id, default_base, yoy_id in targets:
             if lbl.startswith(prefix):
-                # nums: [BaseYear, LinkFactor, FY25-26, Sep25, Aug26, Sep26]
-                nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
-                if len(nums) >= 6:
+                # Read actual base year from next column (e.g. '2016', '2019', or '1986-87' in 2022-2024)
+                raw_base = str(row[label_idx + 1]).strip() if label_idx + 1 < len(row) and row[label_idx + 1] is not None else ""
+                base_y = raw_base if re.match(r"^(19|20)\d{2}", raw_base) else default_base
+                # Data cells after Base Year + Linking Factor: [FY, PrevYrMon, PrevMon, CurrMon] (FY may be '-')
+                nums = [_parse_float(c) for c in row[label_idx + 2 :] if _parse_float(c) is not None]
+                if len(nums) >= 3:
                     for d_pt, val in zip((prev_yr, prev_m, obs_date), nums[-3:]):
                         records.append({"series_id": s_id, "obs_date": d_pt, "value": val, "base_year": base_y})
                     if nums[-3] > 0:
@@ -502,37 +613,43 @@ def _extract_t20_other_cpi(session: Any, html: str) -> ExtractorBundle:
     }
 
 
-def _extract_t22_wpi_2022(session: Any, html: str) -> ExtractorBundle:
-    """Parse RBI Bulletin Table 22: WPI Base 2022-23=100 (All Commodities & Manufactured Products)."""
-    url = _find_table_url(html, "22")
+def _extract_t22_wpi_2022(session: Any, html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    """Parse RBI Bulletin Table 22 (Base 2022-23=100) or Table 21 (Base 2011-12=100 in 2022-2025)."""
+    url = table_url or _find_table_url(
+        html, "22", title_keywords=("wholesale price index",), fallback_prefixes=("21",)
+    )
     resp = fetch_with_retry(url, session=session, timeout=30)
     rows = _load_rows(resp.content)
     obs_date = _detect_latest_month_date(rows)
-    m_1 = _month_end(obs_date.year if obs_date.month > 1 else obs_date.year - 1, obs_date.month - 1 if obs_date.month > 1 else 12)
-    m_2 = _month_end(m_1.year if m_1.month > 1 else m_1.year - 1, m_1.month - 1 if m_1.month > 1 else 12)
+    m_1 = _prev_month_end(obs_date, 1)
+    m_2 = _prev_month_end(obs_date, 2)
     prev_yr = _month_end(obs_date.year - 1, obs_date.month)
+
+    header_text = " ".join(str(c) for r in rows[:5] for c in r if c is not None)
+    m_base = re.search(r"Base\s*:\s*(20\d{2}-\d{2})", header_text, re.I)
+    base_y = m_base.group(1) if m_base else "2022-23"
 
     records: list[ObservationRecord] = []
     for row in rows:
-        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
-        if lbl == "all commodities":
+        lbl = next((_normalize_row_label(c) for c in row[:3] if c is not None and str(c).strip()), "")
+        if lbl in {"all commodities", "1. all commodities"}:
             nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
             if len(nums) >= 6:
                 for d_pt, val in zip((prev_yr, m_2, m_1, obs_date), nums[-4:]):
-                    records.append({"series_id": "EAI_WPI_ALL_COMMODITIES", "obs_date": d_pt, "value": val, "base_year": "2022-23"})
-        elif lbl.startswith("iii. manufactured products"):
+                    records.append({"series_id": "EAI_WPI_ALL_COMMODITIES", "obs_date": d_pt, "value": val, "base_year": base_y})
+        elif lbl.startswith(("iii. manufactured products", "1.3 manufactured products")):
             nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
             if len(nums) >= 6:
                 for d_pt, val in zip((prev_yr, m_2, m_1, obs_date), nums[-4:]):
-                    records.append({"series_id": "EAI_WPI_MANUFACTURED", "obs_date": d_pt, "value": val, "base_year": "2022-23"})
+                    records.append({"series_id": "EAI_WPI_MANUFACTURED", "obs_date": d_pt, "value": val, "base_year": base_y})
                 if nums[-4] > 0:
                     yoy = round(((nums[-1] / nums[-4]) - 1.0) * 100.0, 2)
-                    records.append({"series_id": "EAI_WPI_MFG_YOY", "obs_date": obs_date, "value": yoy, "base_year": "2022-23"})
+                    records.append({"series_id": "EAI_WPI_MFG_YOY", "obs_date": obs_date, "value": yoy, "base_year": base_y})
 
     if not records:
-        raise ValueError("RBI Table 22 (WPI 2022-23=100) parsed zero rows")
+        raise ValueError("RBI Table 22 (WPI) parsed zero rows")
     return {
-        "filename": f"rbi_t22_wpi2022_{obs_date.isoformat()}.xlsx",
+        "filename": f"rbi_t22_wpi_{base_y}_{obs_date.isoformat()}.xlsx",
         "raw_bytes": resp.content,
         "native_freq": "M",
         "records": records,
@@ -650,18 +767,25 @@ def _extract_india_policy_rate_history() -> ExtractorBundle:
         sess.close()
 
 
-def _extract_t29_commercial_paper(session: Any, html: str) -> ExtractorBundle:
-    url = _find_table_url(html, "29")
+def _extract_t29_commercial_paper(session: Any, html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    url = table_url or _find_table_url(
+        html, "29", title_keywords=("commercial paper",), fallback_prefixes=("28",)
+    )
     resp = fetch_with_retry(url, session=session, timeout=30)
     rows = _load_rows(resp.content)
     obs_date = _detect_latest_month_date(rows)
+    prev_m = _prev_month_end(obs_date, 1)
 
     records: list[ObservationRecord] = []
     for row in rows:
-        lbl = next((re.sub(r"\s+", " ", str(c)).strip().lower() for c in row[:3] if c is not None and str(c).strip()), "")
+        lbl = next((_normalize_row_label(c) for c in row[:3] if c is not None and str(c).strip()), "")
         if lbl.startswith("1. amount outstanding"):
             nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
-            if nums:
+            if len(nums) >= 5:
+                # Cols: [PrevYr, PrevM_15, PrevM_End, CurM_15, CurM_End]
+                records.append({"series_id": "RBI_CP_OUTSTANDING_CR", "obs_date": prev_m, "value": nums[-3], "base_year": "NA"})
+                records.append({"series_id": "RBI_CP_OUTSTANDING_CR", "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
+            elif nums:
                 records.append({"series_id": "RBI_CP_OUTSTANDING_CR", "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
             break
 
@@ -703,26 +827,32 @@ def _extract_bulletin_issue(
     """Run all RBI Monthly Bulletin table parsers on a single issue's HTML + derive CD Ratio & Liquidity % NDTL."""
     issue_bundles: list[ExtractorBundle] = []
     issue_errors: list[str] = []
-    tasks = [
-        ("RBI T4A Forwards", "4A", _extract_t4a_forwards),
-        ("RBI T6 Money Stock", "6", _extract_t6_money_stock),
-        ("RBI T11 Reserve Money", "11", _extract_t11_reserve_money),
-        ("RBI T15 Sectoral Credit", "15", _extract_t15_sectoral_credit),
-        ("RBI T19C CPI 2024=100", "19C", _extract_t19c_cpi_2024),
-        ("RBI T20 Labour CPI-IW/AL/RL", "20", _extract_t20_other_cpi),
-        ("RBI T22 WPI 2022-23=100", "22", _extract_t22_wpi_2022),
-        ("RBI T29 Commercial Paper", "29", _extract_t29_commercial_paper),
-        ("RBI T33 FX Reserves", "33", _extract_t33_fx_reserves),
-        ("RBI T37 REER/NEER", "37", _extract_t37_reer_neer),
-        ("RBI T40 Balance of Payments", "40", _extract_t40_bop),
+    tasks: list[tuple[str, str, tuple[str, ...], tuple[str, ...], tuple[str, ...], Any]] = [
+        ("RBI T4A Forwards", "4A", ("maturity breakdown", "forwards"), (), (), _extract_t4a_forwards),
+        ("RBI T6 Money Stock", "6", ("money stock measures",), (), (), _extract_t6_money_stock),
+        ("RBI T11 Reserve Money", "11", ("reserve money", "components"), (), (), _extract_t11_reserve_money),
+        ("RBI T15 Sectoral Credit", "15", ("deployment of gross bank credit by major sectors",), (), (), _extract_t15_sectoral_credit),
+        ("RBI T19C CPI 2024=100", "19C", ("consumer price index", "2024=100", "combined"), (), (), _extract_t19c_cpi_2024),
+        ("RBI T20 Labour CPI-IW/AL/RL", "20", ("other consumer price indices",), (), ("19",), _extract_t20_other_cpi),
+        ("RBI T22 WPI", "22", ("wholesale price index",), (), ("21",), _extract_t22_wpi_2022),
+        ("RBI T29 Commercial Paper", "29", ("commercial paper",), (), ("28",), _extract_t29_commercial_paper),
+        ("RBI T33 FX Reserves", "33", ("foreign exchange reserves",), (), ("32",), _extract_t33_fx_reserves),
+        ("RBI T37 REER/NEER", "37", ("real effective exchange rate",), (), ("36",), _extract_t37_reer_neer),
+        ("RBI T40 Balance of Payments", "40", ("overall balance of payments", "us"), ("crore",), ("38",), _extract_t40_bop),
     ]
-    for name, tbl_code, fn in tasks:
+    for name, tbl_code, title_kw, excl_kw, fb_codes, fn in tasks:
         try:
-            url = _find_table_url(bulletin_html, tbl_code)
+            url = _find_table_url(
+                bulletin_html,
+                tbl_code,
+                title_keywords=title_kw,
+                exclude_keywords=excl_kw,
+                fallback_prefixes=fb_codes,
+            )
             if url in seen_urls:
                 continue
             seen_urls.add(url)
-            b = fn(session, bulletin_html)
+            b = fn(session, bulletin_html, table_url=url)
             issue_bundles.append(b)
             logger.info("%s -> %d rows", name, len(b["records"]))
         except Exception as exc:
@@ -1022,15 +1152,15 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         errors.extend(e_latest)
 
         if mode == "backfill":
-            # Backfill prior 18 monthly RBI Bulletin issues via official ASP.NET archive POST
-            yr, mo = start_yr, start_mo
-            for _ in range(18):
-                mo -= 1
-                if mo == 0:
-                    mo = 12
-                    yr -= 1
+            # Backfill 5 years (60 months) of RBI Bulletin issues via official ASP.NET archive POST.
+            # Stride every 2nd issue (30 archive POSTs) because each XLSX carries >=2 trailing monthly
+            # columns, capturing all 60 monthly prints in ~45-60s.
+            for months_back in range(2, 62, 2):
+                total_mo = (start_yr * 12 + (start_mo - 1)) - months_back
+                yr, mo = divmod(total_mo, 12)
+                mo += 1
                 try:
-                    time.sleep(0.25)
+                    time.sleep(0.15)
                     hist_html = _fetch_rbi_bulletin_month_html(session, base_html, yr, mo)
                     b_hist, _ = _extract_bulletin_issue(session, hist_html, seen_urls=seen_urls, is_latest=False)
                     bundles.extend(b_hist)

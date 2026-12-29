@@ -20,6 +20,7 @@ import datetime as dt
 import io
 import logging
 import re
+import time
 from typing import Any
 
 import pandas as pd
@@ -38,6 +39,12 @@ logger = logging.getLogger(__name__)
 RBI_HOME_URL = "https://www.rbi.org.in/home.aspx"
 RBI_MMO_URL = "https://www.rbi.org.in/Scripts/BS_ViewMMO.aspx"
 RBI_PR_LIST_URL = "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx"
+RBI_SGS_PR_PATTERN = re.compile(
+    r"prid=(\d+)[^>]*>\s*Result of Yield/Price Based Auction of State Government Securities",
+    re.I,
+)
+RBI_SGS_BACKFILL_MAX_AUCTIONS = 24
+RBI_SGS_POLITE_DELAY_SECONDS = 0.2
 FRED_INDIA_10Y_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=INDIRLTLT01STM"
 FRED_INDIA_3M_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=INDIR3TIB01STM"
 
@@ -256,26 +263,80 @@ def _extract_india_3m_tbill_history() -> ExtractorBundle:
     }
 
 
-def _extract_rbi_sdl_10y_auction(session: Any, gsec_10y_yield: float | None = None) -> ExtractorBundle:
+def _extract_hidden_form_fields(html: str) -> dict[str, str]:
+    """Extract hidden ASP.NET form inputs (e.g., __VIEWSTATE, __EVENTVALIDATION) for RBI archive POSTs."""
+    fields: dict[str, str] = {}
+    for m in re.finditer(r'<input\b[^>]*>', html, re.I):
+        tag = m.group(0)
+        m_name = re.search(r'name=["\']([^"\']+)["\']', tag, re.I)
+        if not m_name:
+            continue
+        m_val = re.search(r'value=["\']([^"\']*)["\']', tag, re.I)
+        fields[m_name.group(1)] = m_val.group(1) if m_val else ""
+    return fields
+
+
+def _fetch_rbi_sgs_pr_ids(session: Any, *, max_count: int) -> list[str]:
     """
-    Extract official 10Y State Government Securities (SGS / SDL) auction cut-off yield from
-    RBI's weekly 'Result of Yield/Price Based Auction of State Government Securities' press release.
-    Computes accepted-amount-weighted average 10Y SDL cut-off yield (`RBI_SDL_10Y_YIELD`) and,
-    when 10Y G-Sec yield is available, the 10Y SDL–G-Sec spread in bps (`FBIL_SDL_10Y_SPREAD_BPS`).
+    Collect up to `max_count` recent RBI SGS/SDL auction result press release IDs (newest first).
+    Starts with the default Press Releases listing page; if more are needed (backfill mode),
+    queries the RBI Press Release archive by year via ASP.NET postback (`hdnYear`, `hdnMonth="0"`).
     """
     list_resp = fetch_with_retry(RBI_PR_LIST_URL, session=session, timeout=25)
-    pr_ids = re.findall(
-        r"prid=(\d+)[^>]*>\s*Result of Yield/Price Based Auction of State Government Securities",
-        list_resp.text,
-        re.I,
-    )
-    if not pr_ids:
-        raise ValueError("RBI Press Releases page did not list an SGS/SDL auction result press release")
+    html = list_resp.text
+    seen: set[str] = set()
+    pr_ids: list[str] = []
 
-    pr_url = f"{RBI_PR_LIST_URL}?prid={pr_ids[0]}"
-    pr_resp = fetch_with_retry(pr_url, session=session, timeout=25)
-    html = pr_resp.text
+    def _add_ids(page_html: str) -> None:
+        for pid in RBI_SGS_PR_PATTERN.findall(page_html):
+            if pid not in seen:
+                seen.add(pid)
+                pr_ids.append(pid)
 
+    _add_ids(html)
+    if len(pr_ids) >= max_count:
+        return pr_ids[:max_count]
+
+    # Walk current and prior calendar year archives to collect up to `max_count` weekly auctions
+    today = dt.date.today()
+    cur_html = html
+    for yr in (today.year, today.year - 1):
+        if len(pr_ids) >= max_count:
+            break
+        form_data = _extract_hidden_form_fields(cur_html)
+        if "__VIEWSTATE" not in form_data:
+            break
+        form_data["hdnYear"] = str(yr)
+        form_data["hdnMonth"] = "0"
+        try:
+            post_resp = session.post(RBI_PR_LIST_URL, data=form_data, timeout=30)
+            post_resp.raise_for_status()
+            cur_html = post_resp.text
+            _add_ids(cur_html)
+            time.sleep(RBI_SGS_POLITE_DELAY_SECONDS)
+        except Exception as exc:
+            logger.warning("RBI Press Release archive POST failed for year=%d: %s", yr, exc)
+            break
+
+    return pr_ids[:max_count]
+
+
+def _lookup_nearest_prior_yield(
+    obs_date: dt.date,
+    gsec_10y_series: list[tuple[dt.date, float]] | None,
+    fallback_yield: float | None,
+) -> float | None:
+    """Match an auction date to the nearest prior (or same-day) 10Y G-Sec yield from FRED/FBIL."""
+    if gsec_10y_series:
+        prior = [y for d, y in gsec_10y_series if d <= obs_date]
+        if prior:
+            return prior[-1]
+        return gsec_10y_series[0][1]
+    return fallback_yield
+
+
+def _parse_rbi_sdl_pr(html: str) -> tuple[dt.date, float, int] | None:
+    """Parse an RBI SGS/SDL auction result HTML page for (auction_date, weighted_10y_yield, state_count)."""
     plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.replace("&nbsp;", " ")))
     m_dt = re.search(
         r"(?:held on|Date\s*:\s*)\s*([A-Za-z]+\s+\d{1,2},\s*\d{4}|\d{1,2}\s+[A-Za-z]+\s+\d{4})",
@@ -327,34 +388,99 @@ def _extract_rbi_sdl_10y_auction(session: Any, gsec_10y_yield: float | None = No
             break
 
     if not simple_yields:
-        raise ValueError(f"RBI SGS auction PR ({pr_ids[0]}) parsed zero 10Y (8-12Y) SDL cut-off yields")
+        return None
 
     sdl_10y = round(weighted_sum / total_amt, 4) if total_amt > 0 else round(sum(simple_yields) / len(simple_yields), 4)
-    records: list[ObservationRecord] = [
-        {"series_id": "RBI_SDL_10Y_YIELD", "obs_date": obs_date, "value": sdl_10y, "base_year": "NA"}
-    ]
-    if gsec_10y_yield is not None and gsec_10y_yield > 0:
-        spread_bps = round((sdl_10y - gsec_10y_yield) * 100.0, 2)
-        records.append(
-            {"series_id": "FBIL_SDL_10Y_SPREAD_BPS", "obs_date": obs_date, "value": spread_bps, "base_year": "NA"}
-        )
+    return obs_date, sdl_10y, len(simple_yields)
 
-    logger.info("RBI SGS 10Y SDL Auction (%s, prid=%s) -> yield=%.4f%% (%d states)", obs_date.isoformat(), pr_ids[0], sdl_10y, len(simple_yields))
+
+def _extract_rbi_sdl_10y_auction(
+    session: Any,
+    *,
+    mode: str = "daily",
+    gsec_10y_series: list[tuple[dt.date, float]] | None = None,
+    gsec_10y_yield: float | None = None,
+) -> ExtractorBundle:
+    """
+    Extract official 10Y State Government Securities (SGS / SDL) auction cut-off yields from
+    RBI's weekly 'Result of Yield/Price Based Auction of State Government Securities' press releases.
+      - `daily` mode: pulls the single latest auction press release.
+      - `backfill` mode: walks up to 24 recent weekly auction press releases from RBI's archive.
+    Computes accepted-amount-weighted average 10Y SDL cut-off yield (`RBI_SDL_10Y_YIELD`) and,
+    matching each auction date to the nearest prior 10Y G-Sec yield from FRED/FBIL, the 10Y
+    SDL–G-Sec spread in bps (`FBIL_SDL_10Y_SPREAD_BPS`).
+    """
+    max_auctions = RBI_SGS_BACKFILL_MAX_AUCTIONS if mode == "backfill" else 1
+    pr_ids = _fetch_rbi_sgs_pr_ids(session, max_count=max_auctions)
+    if not pr_ids:
+        raise ValueError("RBI Press Releases page did not list an SGS/SDL auction result press release")
+
+    sorted_gsec = sorted(gsec_10y_series, key=lambda x: x[0]) if gsec_10y_series else None
+    records: list[ObservationRecord] = []
+    seen_dates: set[dt.date] = set()
+    latest_raw: bytes | None = None
+    latest_url = f"{RBI_PR_LIST_URL}?prid={pr_ids[0]}"
+    latest_date: dt.date | None = None
+    auctions_parsed = 0
+
+    for idx, pid in enumerate(pr_ids):
+        pr_url = f"{RBI_PR_LIST_URL}?prid={pid}"
+        try:
+            pr_resp = fetch_with_retry(pr_url, session=session, timeout=25)
+            parsed = _parse_rbi_sdl_pr(pr_resp.text)
+            if parsed is None:
+                logger.warning("RBI SGS auction PR (prid=%s) parsed zero 10Y (8-12Y) SDL cut-off yields", pid)
+                continue
+            obs_date, sdl_10y, n_states = parsed
+            if obs_date in seen_dates:
+                continue
+            seen_dates.add(obs_date)
+            auctions_parsed += 1
+            if latest_raw is None:
+                latest_raw = pr_resp.content
+                latest_url = pr_url
+                latest_date = obs_date
+
+            records.append({"series_id": "RBI_SDL_10Y_YIELD", "obs_date": obs_date, "value": sdl_10y, "base_year": "NA"})
+            matched_gsec = _lookup_nearest_prior_yield(obs_date, sorted_gsec, gsec_10y_yield)
+            if matched_gsec is not None and matched_gsec > 0:
+                spread_bps = round((sdl_10y - matched_gsec) * 100.0, 2)
+                records.append(
+                    {"series_id": "FBIL_SDL_10Y_SPREAD_BPS", "obs_date": obs_date, "value": spread_bps, "base_year": "NA"}
+                )
+            logger.info(
+                "RBI SGS 10Y SDL Auction (%s, prid=%s) -> yield=%.4f%% (%d states)",
+                obs_date.isoformat(),
+                pid,
+                sdl_10y,
+                n_states,
+            )
+        except Exception as exc:
+            logger.warning("RBI SGS auction PR fetch/parse failed (prid=%s): %s", pid, exc)
+        if idx + 1 < len(pr_ids):
+            time.sleep(RBI_SGS_POLITE_DELAY_SECONDS)
+
+    if not records or latest_raw is None:
+        raise ValueError(f"RBI SGS auction PRs ({pr_ids[:3]}) parsed zero 10Y (8-12Y) SDL cut-off yields")
+
+    tag = (latest_date or dt.date.today()).isoformat()
+    logger.info("RBI SGS 10Y SDL total auctions parsed=%d (%d records)", auctions_parsed, len(records))
     return {
-        "filename": f"rbi_sgs_sdl_10y_{obs_date.isoformat()}.html",
-        "raw_bytes": pr_resp.content,
+        "filename": f"rbi_sgs_sdl_10y_{tag}.html",
+        "raw_bytes": latest_raw,
         "native_freq": "W",
         "records": records,
-        "source_url": pr_url,
+        "source_url": latest_url,
     }
 
 
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Fetch daily FBIL/RBI rates & yields, CCIL/RBI WACR & TREPS, RBI 10Y SDL auction, and historical India 10Y G-Sec & 91D T-Bill."""
+    """Fetch daily FBIL/RBI rates & yields, CCIL/RBI WACR & TREPS, RBI 10Y SDL auctions, and historical India 10Y G-Sec & 91D T-Bill."""
     session = build_session()
     bundles: list[ExtractorBundle] = []
     failures: list[str] = []
     gsec_10y_latest: float | None = None
+    gsec_10y_series: list[tuple[dt.date, float]] = []
     try:
         try:
             home_bundle = _extract_rbi_fbil_home(session)
@@ -363,15 +489,35 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
             for rec in home_bundle["records"]:
                 if rec["series_id"] == "FBIL_GSEC_10Y":
                     gsec_10y_latest = float(rec["value"])
+                    obs_d = rec["obs_date"] if isinstance(rec["obs_date"], dt.date) else dt.date.fromisoformat(str(rec["obs_date"]))
+                    gsec_10y_series.append((obs_d, gsec_10y_latest))
                     break
         except Exception as exc:
             logger.error("fbil_ccil sub-feed FAILED [RBI FBIL Home]: %s", exc)
             failures.append(f"RBI FBIL Home: {exc}")
 
+        try:
+            fred_10y_bundle = _extract_india_10y_history()
+            bundles.append(fred_10y_bundle)
+            logger.info("FBIL/CCIL %s -> %d rows", fred_10y_bundle["filename"], len(fred_10y_bundle["records"]))
+            for rec in fred_10y_bundle["records"]:
+                obs_d = rec["obs_date"] if isinstance(rec["obs_date"], dt.date) else dt.date.fromisoformat(str(rec["obs_date"]))
+                gsec_10y_series.append((obs_d, float(rec["value"])))
+        except Exception as exc:
+            logger.error("fbil_ccil sub-feed FAILED [FRED India 10Y]: %s", exc)
+            failures.append(f"FRED India 10Y: {exc}")
+
         subfeeds = [
             ("CCIL RBI MMO", lambda: _extract_ccil_rbi_mmo(session)),
-            ("RBI SGS 10Y SDL Auction", lambda: _extract_rbi_sdl_10y_auction(session, gsec_10y_yield=gsec_10y_latest)),
-            ("FRED India 10Y", _extract_india_10y_history),
+            (
+                "RBI SGS 10Y SDL Auction",
+                lambda: _extract_rbi_sdl_10y_auction(
+                    session,
+                    mode=mode,
+                    gsec_10y_series=gsec_10y_series,
+                    gsec_10y_yield=gsec_10y_latest,
+                ),
+            ),
             ("FRED India 91D", _extract_india_3m_tbill_history),
         ]
         for label, fn in subfeeds:

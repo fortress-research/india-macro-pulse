@@ -217,12 +217,82 @@ def _extract_tradestat_china_imports(session: Any, *, mode: str = "daily") -> li
     return bundles
 
 
-def _find_rbi_bulletin_xlsx(bulletin_html: str, table_prefix: str) -> str:
-    pattern = rf"https?://rbidocs\.rbi\.org\.in/rdocs/Bulletin/DOCs/{re.escape(table_prefix)}T_[^\s\"'<>]+\.xlsx"
-    matches = re.findall(pattern, bulletin_html, re.I)
-    if not matches:
-        raise ValueError(f"RBI Bulletin Table {table_prefix} XLSX link not found")
-    return matches[0]
+def _prev_month_end(d: dt.date, months_back: int = 1) -> dt.date:
+    yr, mo = d.year, d.month
+    for _ in range(months_back):
+        mo -= 1
+        if mo == 0:
+            mo = 12
+            yr -= 1
+    return _month_end(yr, mo)
+
+
+def _normalize_row_label(raw: Any) -> str:
+    s = re.sub(r"\s+", " ", str(raw)).strip().lower()
+    return re.sub(r"^(\d+)\s+", r"\1. ", s)
+
+
+def _detect_bulletin_obs_date(rows: list[tuple[Any, ...]]) -> dt.date:
+    header_parts: list[str] = []
+    for r in rows[:6]:
+        for c in r:
+            if c is None:
+                continue
+            if isinstance(c, (dt.datetime, dt.date)):
+                header_parts.append(c.strftime("%b"))
+            else:
+                header_parts.append(str(c))
+    header_text = " ".join(header_parts)
+    max_yr = dt.date.today().year
+    yrs = [int(y) for y in re.findall(r"\b(20\d{2})\b", header_text) if 1990 <= int(y) <= max_yr]
+    mons = re.findall(
+        r"\b(January|February|March|April|May|June|July|August|September|October|November|December"
+        r"|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\b",
+        header_text,
+        re.I,
+    )
+    if yrs and mons:
+        mon_abbr = mons[-1][:3].title()
+        try:
+            d = dt.datetime.strptime(f"{mon_abbr} {max(yrs)}", "%b %Y").date()
+            cand = _month_end(d.year, d.month)
+            if cand <= dt.date.today():
+                return cand
+        except ValueError:
+            pass
+    return dt.date.today().replace(day=1) - dt.timedelta(days=1)
+
+
+def _find_rbi_bulletin_xlsx(
+    bulletin_html: str,
+    table_prefix: str,
+    *,
+    title_keywords: tuple[str, ...] = (),
+    fallback_prefixes: tuple[str, ...] = (),
+) -> str:
+    """Locate an RBI Bulletin XLSX link by row title first (handles 2022-2025 vs 2026 renumbering), then by prefix."""
+    if title_keywords:
+        try:
+            doc = lhtml.fromstring(bulletin_html)
+            for tr in doc.xpath("//tr"):
+                hrefs = tr.xpath(
+                    ".//a[contains(@href, 'rbidocs.rbi.org.in/rdocs/Bulletin/DOCs/') "
+                    "and (contains(@href, '.XLSX') or contains(@href, '.xlsx'))]/@href"
+                )
+                if not hrefs:
+                    continue
+                row_txt = re.sub(r"\s+", " ", " ".join(tr.xpath(".//text()"))).strip().lower()
+                if all(k in row_txt for k in title_keywords):
+                    return hrefs[0]
+        except Exception:
+            pass
+
+    for pref in (table_prefix, *fallback_prefixes):
+        pattern = rf"https?://rbidocs\.rbi\.org\.in/rdocs/Bulletin/DOCs/{re.escape(pref)}T_[^\s\"'<>]+\.xlsx"
+        matches = re.findall(pattern, bulletin_html, re.I)
+        if matches:
+            return matches[0]
+    raise ValueError(f"RBI Bulletin Table {table_prefix} XLSX link not found")
 
 
 def _has_rbi_bulletin_xlsx(bulletin_html: str) -> bool:
@@ -261,9 +331,11 @@ def _resolve_latest_bulletin_html(session: Any, base_html: str) -> tuple[str, in
     return base_html, today.year, today.month
 
 
-def _extract_rbi_fdi_t35(session: Any, bulletin_html: str) -> ExtractorBundle:
-    """Parse RBI Monthly Bulletin Table 35 (Foreign Investment Inflows — Gross/Net/Outward FDI, US$ Mn)."""
-    xlsx_url = _find_rbi_bulletin_xlsx(bulletin_html, "35")
+def _extract_rbi_fdi_t35(session: Any, bulletin_html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    """Parse RBI Monthly Bulletin Table 35 (or 34 in 2022-2025): Foreign Investment Inflows (Gross/Net/Outward FDI, US$ Mn)."""
+    xlsx_url = table_url or _find_rbi_bulletin_xlsx(
+        bulletin_html, "35", title_keywords=("foreign investment inflows",), fallback_prefixes=("34",)
+    )
     resp = fetch_with_retry(xlsx_url, session=session, timeout=30)
     wb = openpyxl.load_workbook(io.BytesIO(resp.content), read_only=True, data_only=True)
     try:
@@ -272,17 +344,9 @@ def _extract_rbi_fdi_t35(session: Any, bulletin_html: str) -> ExtractorBundle:
     finally:
         wb.close()
 
-    # Determine latest month from header row (e.g., "Sep." under "2026 (P)")
-    obs_date = dt.date.today().replace(day=1) - dt.timedelta(days=1)
-    header_text = " ".join(str(c) for r in rows[:6] for c in r if c is not None)
-    m_yr = re.findall(r"(20\d{2})\s*\(P\)", header_text)
-    m_mon = re.findall(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\b", header_text)
-    if m_yr and m_mon:
-        try:
-            d = dt.datetime.strptime(f"{m_mon[-1]} {m_yr[-1]}", "%b %Y").date()
-            obs_date = _month_end(d.year, d.month)
-        except ValueError:
-            pass
+    obs_date = _detect_bulletin_obs_date(rows)
+    prev_m = _prev_month_end(obs_date, 1)
+    prev_yr = _month_end(obs_date.year - 1, obs_date.month)
 
     targets = [
         ("1.1.1.1 gross inflows", "DPIIT_FDI_GROSS_INFLOWS_USD_MN"),
@@ -296,11 +360,16 @@ def _extract_rbi_fdi_t35(session: Any, bulletin_html: str) -> ExtractorBundle:
         label_idx = next((i for i, c in enumerate(row[:3]) if c is not None and str(c).strip()), None)
         if label_idx is None:
             continue
-        label = re.sub(r"\s+", " ", str(row[label_idx])).strip().lower()
+        label = _normalize_row_label(row[label_idx])
         for prefix, s_id in targets:
             if label.startswith(prefix) and s_id not in seen:
                 nums = [_parse_float(c) for c in row[label_idx + 1 :] if _parse_float(c) is not None]
-                if nums:
+                if len(nums) >= 6:
+                    # Cols: [PrevFY, PrevFY_YTD, CurrFY_YTD, PrevYrMon, PrevMon, CurrMon]
+                    for d_pt, val in zip((prev_yr, prev_m, obs_date), nums[-3:]):
+                        records.append({"series_id": s_id, "obs_date": d_pt, "value": val, "base_year": "NA"})
+                    seen.add(s_id)
+                elif nums:
                     records.append({"series_id": s_id, "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
                     seen.add(s_id)
                 break
@@ -317,9 +386,11 @@ def _extract_rbi_fdi_t35(session: Any, bulletin_html: str) -> ExtractorBundle:
     }
 
 
-def _extract_rbi_trade_t32(session: Any, bulletin_html: str) -> ExtractorBundle:
-    """Parse RBI Monthly Bulletin Table 32 (Foreign Trade — Non-Oil Exports & Imports, US$ Mn)."""
-    xlsx_url = _find_rbi_bulletin_xlsx(bulletin_html, "32")
+def _extract_rbi_trade_t32(session: Any, bulletin_html: str, *, table_url: str | None = None) -> ExtractorBundle:
+    """Parse RBI Monthly Bulletin Table 32 (or 31 in 2022-2025): Foreign Trade (Exports, Imports, Trade Balance, US$ Mn)."""
+    xlsx_url = table_url or _find_rbi_bulletin_xlsx(
+        bulletin_html, "32", title_keywords=("foreign trade",), fallback_prefixes=("31",)
+    )
     resp = fetch_with_retry(xlsx_url, session=session, timeout=30)
     wb = openpyxl.load_workbook(io.BytesIO(resp.content), read_only=True, data_only=True)
     try:
@@ -328,18 +399,11 @@ def _extract_rbi_trade_t32(session: Any, bulletin_html: str) -> ExtractorBundle:
     finally:
         wb.close()
 
-    obs_date = dt.date.today().replace(day=1) - dt.timedelta(days=1)
-    header_text = " ".join(str(c) for r in rows[:6] for c in r if c is not None)
-    m_yr = re.findall(r"\b(20\d{2})\b", header_text)
-    m_mon = re.findall(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.?\b", header_text)
-    if m_yr and m_mon:
-        try:
-            d = dt.datetime.strptime(f"{m_mon[-1]} {m_yr[-1]}", "%b %Y").date()
-            obs_date = _month_end(d.year, d.month)
-        except ValueError:
-            pass
+    obs_date = _detect_bulletin_obs_date(rows)
+    # T32/T31 carries 5 consecutive trailing monthly columns: [m-4, m-3, m-2, m-1, obs_date]
+    trailing_5 = [_prev_month_end(obs_date, k) for k in (4, 3, 2, 1, 0)]
 
-    # In Table 32, each metric has a "₹ Crore" row followed by a "US $ Million" row
+    # In Table 32/31, each metric has a "₹ Crore" row followed by a "US $ Million" row
     section_map = {
         "1. exports": "MOCI_TOTAL_EXPORTS_USD_MN",
         "1.2 non-oil": "MOCI_NONG_EXPORTS_USD_MN",
@@ -355,14 +419,19 @@ def _extract_rbi_trade_t32(session: Any, bulletin_html: str) -> ExtractorBundle:
         non_empty = [str(c).strip() for c in row[:4] if c is not None and str(c).strip()]
         if not non_empty:
             continue
-        first_l = non_empty[0].lower()
+        first_l = _normalize_row_label(non_empty[0])
         for prefix, s_id in section_map.items():
             if first_l.startswith(prefix):
                 current_series = s_id
                 break
         if current_series and current_series not in seen and any("us $ million" in x.lower() for x in non_empty):
             nums = [_parse_float(c) for c in row if _parse_float(c) is not None]
-            if nums:
+            if len(nums) >= 7:
+                for d_pt, val in zip(trailing_5, nums[-5:]):
+                    records.append({"series_id": current_series, "obs_date": d_pt, "value": val, "base_year": "NA"})
+                seen.add(current_series)
+                current_series = None
+            elif nums:
                 records.append({"series_id": current_series, "obs_date": obs_date, "value": nums[-1], "base_year": "NA"})
                 seen.add(current_series)
                 current_series = None
@@ -419,7 +488,7 @@ def _fetch_rbi_bulletin_month_html(session: Any, base_html: str, year: int, mont
 
 
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Run MoCI TradeStat (5-FY backfill), RBI Bulletin T32 (Trade) & T35 (FDI, 18M archive), and DGTR extractors."""
+    """Run MoCI TradeStat (5-FY backfill), RBI Bulletin T32 (Trade) & T35 (FDI, 5Y archive), and DGTR extractors."""
     session = build_session()
     session.verify = False
     bundles: list[ExtractorBundle] = []
@@ -450,23 +519,28 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
                 errors.append(f"{name}: {exc}")
 
         if mode == "backfill" and base_bulletin_html:
+            # Backfill 5 years (60 months) of RBI Bulletin T32/T31 Foreign Trade (5 trailing months/sheet)
+            # & T35/T34 FDI (2 trailing months + prev_yr/sheet) using stride=2 (30 archive POSTs -> all 60 months).
             seen_urls: set[str] = set()
-            yr, mo = start_yr, start_mo
-            for _ in range(18):
-                mo -= 1
-                if mo == 0:
-                    mo = 12
-                    yr -= 1
+            for months_back in range(2, 62, 2):
+                total_mo = (start_yr * 12 + (start_mo - 1)) - months_back
+                yr, mo = divmod(total_mo, 12)
+                mo += 1
                 try:
-                    time.sleep(0.2)
+                    time.sleep(0.15)
                     hist_html = _fetch_rbi_bulletin_month_html(session, base_bulletin_html, yr, mo)
-                    for tbl, fn in (("32", _extract_rbi_trade_t32), ("35", _extract_rbi_fdi_t35)):
+                    for tbl, title_kw, fb_codes, fn in (
+                        ("32", ("foreign trade",), ("31",), _extract_rbi_trade_t32),
+                        ("35", ("foreign investment inflows",), ("34",), _extract_rbi_fdi_t35),
+                    ):
                         try:
-                            u = _find_rbi_bulletin_xlsx(hist_html, tbl)
+                            u = _find_rbi_bulletin_xlsx(
+                                hist_html, tbl, title_keywords=title_kw, fallback_prefixes=fb_codes
+                            )
                             if u in seen_urls:
                                 continue
                             seen_urls.add(u)
-                            bundles.append(fn(session, hist_html))
+                            bundles.append(fn(session, hist_html, table_url=u))
                         except Exception:
                             pass
                 except Exception as exc:
