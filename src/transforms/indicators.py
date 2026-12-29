@@ -30,20 +30,33 @@ POST_2016_START = dt.date(2016, 1, 1)
 class IndicatorSpec:
     """Declarative Silver -> Gold transformation rule for a single cataloged indicator."""
 
-    kind: str  # level | yoy | rolling_3m_yoy | spread_level | spread_yoy | product | ratio | basket_3m_yoy
+    kind: str  # level | yoy | rolling_3m_yoy | spread_level | spread_yoy | product | ratio | basket_3m_yoy | spread_yoy_asof
     series_a: str
     series_b: str | None = None
     target_base_a: str = "NA"
     target_base_b: str = "NA"
     scale: float = 1.0  # e.g., 100.0 for bps spread
+    backfill_series: str | None = None  # Official pre-2016/2000+ historical series spliced strictly before primary start
+    backfill_series_b: str | None = None
+    backfill_kind: str = "level"  # level | yoy | spread_level_minus_yoy
+    backfill_scale: float = 1.0
+
+
+HIST_FLOOR_DATE = dt.date(2000, 1, 1)
 
 
 # Complete 94-indicator Silver -> Gold mapping covering Domains 1 through 9
 INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     # Domain 1: Growth, Activity & Capex
-    "D1_01_GDP_GVA_DEFLATOR": IndicatorSpec("yoy", "MOSPI_GDP_NOMINAL_Q", target_base_a="2022-23"),
+    "D1_01_GDP_GVA_DEFLATOR": IndicatorSpec(
+        "yoy", "MOSPI_GDP_NOMINAL_Q", target_base_a="2022-23",
+        backfill_series="FRED_INDIA_GDP_NOM_Q", backfill_kind="yoy",
+    ),
     "D1_02_CORE_HEAVY_CAPEX": IndicatorSpec("basket_3m_yoy", "EAI_CORE_STEEL", "EAI_CORE_CEMENT", "2022-23", "2022-23"),
-    "D1_03_IIP_USE_BASED": IndicatorSpec("yoy", "MOSPI_IIP_CAPITAL_GOODS", target_base_a="2022-23"),
+    "D1_03_IIP_USE_BASED": IndicatorSpec(
+        "yoy", "MOSPI_IIP_CAPITAL_GOODS", target_base_a="2022-23",
+        backfill_series="FRED_INDIA_IIP_M", backfill_kind="yoy",
+    ),
     "D1_04_CAP_UTIL_OBICUS_PMI": IndicatorSpec("level", "RBI_OBICUS_CAP_UTIL"),
     "D1_05_PARIVESH_ORDER_WINS": IndicatorSpec("level", "PARIVESH_EC_CLEARANCES_COUNT"),
     "D1_06_PEAK_POWER_DEMAND": IndicatorSpec("level", "GRID_INDIA_PEAK_DEMAND_MW"),
@@ -57,30 +70,43 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D2_03_RESERVOIR_RAIN_SOWING": IndicatorSpec("level", "CWC_RESERVOIR_PCT_10Y_AVG"),
     "D2_04_DIGITAL_DISCRETIONARY": IndicatorSpec("level", "NPCI_UPI_VAL"),
     "D2_05_URBAN_SENTIMENT_UCCS": IndicatorSpec("level", "RBI_UCCS_FEI"),
-    "D2_06_HOUSING_CYCLE": IndicatorSpec("level", "RERA_PROJECT_LAUNCHES"),
+    "D2_06_HOUSING_CYCLE": IndicatorSpec("yoy", "FRED_INDIA_HPI_NOM_Q"),
     "D2_07_DISCRETIONARY_SERVICES": IndicatorSpec("level", "DGCA_DOMESTIC_PAX"),
     "D2_08_PETROL_CONSUMPTION": IndicatorSpec("level", "PPAC_PETROL_CONSUMPTION_TMT"),
     "D2_09_PERSONAL_INCOME_TAX": IndicatorSpec("level", "CGA_NET_TAX_REVENUE_CR"),
     "D2_10_GOLD_LOANS_VS_PRICE": IndicatorSpec("yoy", "WB_CMO_GOLD_USD"),
     # Domain 3: Inflation & Prices
-    "D3_01_CPI_HEADLINE_CORE": IndicatorSpec("level", "MOSPI_CPI_YOY_COMBINED_GENERAL", target_base_a="2024"),
+    "D3_01_CPI_HEADLINE_CORE": IndicatorSpec(
+        "level", "MOSPI_CPI_YOY_COMBINED_GENERAL", target_base_a="2024",
+        backfill_series="FRED_INDIA_CPI_M", backfill_kind="yoy",
+    ),
     "D3_02_DAILY_FOOD_RETAIL": IndicatorSpec("level", "DCA_RETAIL_TOMATO_INR_KG"),
     "D3_03_MANDI_ARRIVALS_PRICES": IndicatorSpec("level", "AGMARKNET_MODAL_PRICE"),
     "D3_04_WPI_MFG_VS_CORE_CPI": IndicatorSpec(
         "yoy_a_minus_level_b", "EAI_WPI_MANUFACTURED", "MOSPI_CPI_YOY_COMBINED_GENERAL", "2022-23", "2024", scale=100.0
     ),
     "D3_05_SPF_1Y_CPI_FORECAST": IndicatorSpec("level", "RBI_SPF_1Y_CPI"),
-    "D3_06_ADMIN_ENERGY_PASSTHROUGH": IndicatorSpec("level", "IOCL_RETAIL_DIESEL_DELHI"),
+    "D3_06_ADMIN_ENERGY_PASSTHROUGH": IndicatorSpec(
+        "spread_yoy_asof", "EAI_WPI_FUEL_POWER", "FRED_DCOILBRENTEU", "2011-12", "NA"
+    ),
     "D3_07_DOMESTIC_IND_INPUTS": IndicatorSpec("yoy", "EAI_WPI_MFG_BASIC_METALS", target_base_a="2011-12"),
-    "D3_08_CPI_IW_AL_VS_URBAN": IndicatorSpec("level", "LABOUR_CPI_IW_YOY", target_base_a="2016"),
+    "D3_08_CPI_IW_AL_VS_URBAN": IndicatorSpec(
+        "level", "LABOUR_CPI_IW_YOY", target_base_a="2016",
+        backfill_series="FRED_INDIA_CPI_M", backfill_kind="yoy",
+    ),
     "D3_09_IMPORTED_INFLATION": IndicatorSpec("yoy", "WB_CMO_IDX_NON_ENERGY", target_base_a="2010"),
     "D3_10_FCI_FOODGRAIN_STOCKS": IndicatorSpec("level", "FCI_CENTRAL_POOL_WHEAT_LMT"),
     # Domain 4: Monetary Policy, Liquidity & Rates
     "D4_01_REAL_POLICY_RATE": IndicatorSpec(
-        "spread_level", "RBI_POLICY_REPO_RATE", "MOSPI_CPI_YOY_COMBINED_GENERAL", "NA", "2012"
+        "spread_level", "RBI_POLICY_REPO_RATE", "MOSPI_CPI_YOY_COMBINED_GENERAL", "NA", "2012",
+        backfill_series="FRED_INDIA_CALL_RATE_M", backfill_series_b="FRED_INDIA_CPI_M",
+        backfill_kind="spread_level_minus_yoy",
     ),
     "D4_02_DURABLE_LIQUIDITY_NDTL": IndicatorSpec("level", "RBI_DURABLE_LIQUIDITY_PCT_NDTL"),
-    "D4_03_MONEY_SUPPLY_M0_M1_M2": IndicatorSpec("level", "RBI_M1_YOY"),
+    "D4_03_MONEY_SUPPLY_M0_M1_M2": IndicatorSpec(
+        "level", "RBI_M1_YOY",
+        backfill_series="FRED_INDIA_M1_M", backfill_kind="yoy",
+    ),
     "D4_04_GSEC_CURVE_SLOPE": IndicatorSpec("level", "INDIA_GSEC_10Y_MONTHLY"),
     "D4_05_CP_CD_TBILL_SPREAD": IndicatorSpec("level", "FBIL_TBILL_91D"),
     "D4_06_WACR_TREPS_CORRIDOR": IndicatorSpec(
@@ -113,10 +139,16 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D6_09_SDL_GSEC_SPREAD": IndicatorSpec("level", "FBIL_SDL_10Y_SPREAD_BPS"),
     "D6_10_DISCOM_PRAAPTI_ACS_ARR": IndicatorSpec("level", "PRAAPTI_DISCOM_OVERDUES_CR"),
     # Domain 7: External Sector & Currency
-    "D7_01_NONG_TRADE": IndicatorSpec("level", "MOCI_NONG_EXPORTS_USD_MN"),
+    "D7_01_NONG_TRADE": IndicatorSpec(
+        "level", "MOCI_NONG_EXPORTS_USD_MN",
+        backfill_series="FRED_INDIA_EXPORTS_M", backfill_kind="level", backfill_scale=1e-6,
+    ),
     "D7_02_SERVICES_EXPORTS_GCC": IndicatorSpec("level", "RBI_SERVICES_EXPORTS_USD_MN"),
     "D7_03_EXTERNAL_SOLVENCY_COMPOSITE": IndicatorSpec("level", "RBI_CAD_USD_MN"),
-    "D7_04_WEEKLY_FX_RESERVES": IndicatorSpec("level", "RBI_FX_RESERVES_USD_BN"),
+    "D7_04_WEEKLY_FX_RESERVES": IndicatorSpec(
+        "level", "RBI_FX_RESERVES_USD_BN",
+        backfill_series="FRED_INDIA_FX_RES_M", backfill_kind="level", backfill_scale=1e-3,
+    ),
     "D7_05_REER_NEER_CNYINR": IndicatorSpec("ratio", "FRED_DEXINUS", "FRED_DEXCHUS"),
     "D7_06_INDIAN_CRUDE_INR": IndicatorSpec("level", "FRED_DCOILBRENTEU"),
     "D7_07_FDI_GROSS_NET_OUTWARD": IndicatorSpec("level", "DPIIT_FDI_GROSS_INFLOWS_USD_MN"),
@@ -353,10 +385,85 @@ def _compute_raw_series(store: MacroStore, spec: IndicatorSpec, native_freq: str
         m_byey["value_latest"] = (m_byey["value_latest_gsec"] - m_byey["value_latest_ey"]) * spec.scale
         m_byey["value_first_print"] = (m_byey["value_first_print_gsec"] - m_byey["value_first_print_ey"]) * spec.scale
         return m_byey[["obs_date", "value_latest", "value_first_print"]].reset_index(drop=True)
+    elif spec.kind == "spread_yoy_asof":
+        # Monthly series A YoY minus daily/monthly series B YoY aligned via ASOF (e.g., WPI Fuel YoY - Brent YoY)
+        a_yoy = df_a.copy().sort_values("obs_date")
+        a_yoy["yoy_l"] = a_yoy["value_latest"].pct_change(yoy_lag) * 100.0
+        a_yoy["yoy_f"] = a_yoy["value_first_print"].pct_change(yoy_lag) * 100.0
+        a_yoy = a_yoy.dropna(subset=["yoy_l"]).assign(_dt=pd.to_datetime(a_yoy["obs_date"])).sort_values("_dt")
+        # Aggregate B to month-end if denser than monthly so 12M YoY is exact
+        b_m = df_b.copy()
+        b_m["_ym"] = pd.to_datetime(b_m["obs_date"]).dt.to_period("M")
+        b_m = b_m.sort_values("obs_date").groupby("_ym", as_index=False).last()
+        b_m = b_m.sort_values("obs_date").reset_index(drop=True)
+        b_m["yoy_l"] = b_m["value_latest"].pct_change(12) * 100.0
+        b_m["yoy_f"] = b_m["value_first_print"].pct_change(12) * 100.0
+        b_m = b_m.dropna(subset=["yoy_l"]).assign(_dt=pd.to_datetime(b_m["obs_date"])).sort_values("_dt")
+        m_sy = pd.merge_asof(
+            a_yoy, b_m[["_dt", "yoy_l", "yoy_f"]],
+            on="_dt", direction="backward", suffixes=("_a", "_b"),
+        ).dropna(subset=["yoy_l_a", "yoy_l_b"])
+        m_sy["value_latest"] = (m_sy["yoy_l_a"] - m_sy["yoy_l_b"]) * spec.scale
+        m_sy["value_first_print"] = (m_sy["yoy_f_a"] - m_sy["yoy_f_b"]) * spec.scale
+        return m_sy[["obs_date", "value_latest", "value_first_print"]].reset_index(drop=True)
     else:
         raise ValueError(f"Unsupported indicator spec kind: {spec.kind}")
 
     return merged[["obs_date", "value_latest", "value_first_print"]].reset_index(drop=True)
+
+
+def _attach_historical_backfill(
+    store: MacroStore,
+    primary_df: pd.DataFrame,
+    spec: IndicatorSpec,
+    native_freq: str,
+) -> pd.DataFrame:
+    """
+    Prepend official 2000+ historical observations strictly prior to the earliest primary
+    observation date so long-run regime charts span 2000-2026 without altering any current print.
+    """
+    if not spec.backfill_series:
+        return primary_df
+    df_h = store.get_spliced_series(spec.backfill_series, target_base_year="NA")
+    if df_h.empty:
+        return primary_df
+    df_h["obs_date"] = pd.to_datetime(df_h["obs_date"]).dt.date
+    df_h = df_h.sort_values("obs_date").reset_index(drop=True)
+    yoy_lag = _yoy_periods(native_freq)
+
+    if spec.backfill_kind == "yoy":
+        df_h["value_latest"] = df_h["value_latest"].pct_change(yoy_lag) * 100.0
+        df_h["value_first_print"] = df_h["value_first_print"].pct_change(yoy_lag) * 100.0
+        hist_out = df_h[["obs_date", "value_latest", "value_first_print"]].dropna(subset=["value_latest"])
+    elif spec.backfill_kind == "spread_level_minus_yoy" and spec.backfill_series_b:
+        df_hb = store.get_spliced_series(spec.backfill_series_b, target_base_year="NA")
+        if df_hb.empty:
+            return primary_df
+        df_hb["obs_date"] = pd.to_datetime(df_hb["obs_date"]).dt.date
+        df_hb = df_hb.sort_values("obs_date").reset_index(drop=True)
+        df_hb["yoy_l"] = df_hb["value_latest"].pct_change(12) * 100.0
+        df_hb["yoy_f"] = df_hb["value_first_print"].pct_change(12) * 100.0
+        df_hb = df_hb.dropna(subset=["yoy_l"]).assign(_dt=pd.to_datetime(df_hb["obs_date"])).sort_values("_dt")
+        ha_dt = df_h.assign(_dt=pd.to_datetime(df_h["obs_date"])).sort_values("_dt")
+        m_h = pd.merge_asof(
+            ha_dt, df_hb[["_dt", "yoy_l", "yoy_f"]], on="_dt", direction="backward"
+        ).dropna(subset=["value_latest", "yoy_l"])
+        m_h["value_latest"] = (m_h["value_latest"] - m_h["yoy_l"]) * spec.backfill_scale
+        m_h["value_first_print"] = (m_h["value_first_print"] - m_h["yoy_f"]) * spec.backfill_scale
+        hist_out = m_h[["obs_date", "value_latest", "value_first_print"]]
+    else:
+        hist_out = df_h[["obs_date", "value_latest", "value_first_print"]].copy()
+        hist_out["value_latest"] *= spec.backfill_scale
+        hist_out["value_first_print"] *= spec.backfill_scale
+
+    hist_out = hist_out[hist_out["obs_date"] >= HIST_FLOOR_DATE]
+    if primary_df.empty:
+        return hist_out.reset_index(drop=True)
+    cutoff = primary_df["obs_date"].min()
+    hist_out = hist_out[hist_out["obs_date"] < cutoff]
+    if hist_out.empty:
+        return primary_df
+    return pd.concat([hist_out, primary_df], ignore_index=True).sort_values("obs_date").reset_index(drop=True)
 
 
 def _enrich_gold_stats(
@@ -454,6 +561,7 @@ def build_gold_indicators(
                 continue
 
             raw_df = _compute_raw_series(store, spec, ind["native_freq"])
+            raw_df = _attach_historical_backfill(store, raw_df, spec, ind["native_freq"])
             if raw_df.empty:
                 pending_ids.append(ind_id)
                 continue

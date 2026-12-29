@@ -251,15 +251,15 @@ indicators:
     excel_row: 17
     domain: "2. Consumption & Household"
     name: "Housing cycle"
-    construction_logic: "Registrations + RERA launches + RBI HPI + Anarock absorption"
-    extractor_module: "infra_rera_cra"
-    primary_source: "MoHUA/State RERAs + RBI HPI + Anarock (optional)"
-    source_format: "HTML/XLSX + Manual"
-    native_freq: "W/Q"
-    release_schedule: "Weekly RERA; Quarterly RBI HPI"
-    expected_lag_days: 95
-    difficulty_rating: "Hard"
-    compliance_status: "HYBRID_LEAD_APPROVAL_ANAROCK"
+    construction_logic: "All-India Residential House Price Index YoY (BIS / RBI Quarterly HPI)"
+    extractor_module: "global_fred_wb"
+    primary_source: "BIS / RBI All-India Quarterly House Price Index (FRED QINN628BIS)"
+    source_format: "JSON API"
+    native_freq: "Q"
+    release_schedule: "Quarterly (BIS / RBI HPI)"
+    expected_lag_days: 185
+    difficulty_rating: "Easy"
+    compliance_status: "FREE_PRIMARY"
     base_year_sensitive: true
     is_landing_3_per_domain: false
     is_landing_top_kpi: false
@@ -411,14 +411,14 @@ indicators:
     excel_row: 27
     domain: "3. Inflation & Prices"
     name: "Administered energy pass-through"
-    construction_logic: "Retail petrol/diesel, LPG, CNG/PNG, APM gas vs landed crude"
-    extractor_module: "energy_power"
-    primary_source: "IOCL Retail Fuel + PPAC CNG/PNG & APM Gas + Crude"
-    source_format: "HTML/XLSX"
-    native_freq: "D/M"
-    release_schedule: "Daily (IOCL); Monthly (PPAC)"
-    expected_lag_days: 16
-    difficulty_rating: "Medium"
+    construction_logic: "WPI Fuel & Power YoY minus Brent Crude YoY (pp pass-through gap)"
+    extractor_module: "eai_labour"
+    primary_source: "EAI WPI Fuel & Power + FRED Brent Crude (DCOILBRENTEU)"
+    source_format: "JSON API"
+    native_freq: "M"
+    release_schedule: "Monthly (14th of M+1)"
+    expected_lag_days: 45
+    difficulty_rating: "Easy"
     compliance_status: "FREE_PRIMARY"
     base_year_sensitive: false
     is_landing_3_per_domain: false

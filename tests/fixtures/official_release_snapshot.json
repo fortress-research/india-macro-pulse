@@ -19,9 +19,9 @@
     {
       "indicator_id": "D1_03_IIP_USE_BASED",
       "obs_date": "2026-10-31",
-      "official_value": 22.5171,
+      "official_value": 21.7466,
       "tolerance": 0.05,
-      "source": "MoSPI eSankhyiki IIP Capital Goods (2022-23 base)"
+      "source": "MoSPI eSankhyiki IIP Capital Goods (2022-23 base, 1st Revised)"
     },
     {
       "indicator_id": "D3_01_CPI_HEADLINE_CORE",

@@ -46,6 +46,7 @@ WB_FALLBACK_XLSX_URL = (
 
 # (fred_id, canonical_series_id, native_freq)
 FRED_SERIES: tuple[tuple[str, str, str], ...] = (
+    # Global macro & market plumbing
     ("DFII10", "FRED_DFII10", "D"),
     ("DTWEXBGS", "FRED_DTWEXBGS", "D"),
     ("BAMLH0A0HYM2", "FRED_BAMLH0A0HYM2", "D"),
@@ -54,6 +55,19 @@ FRED_SERIES: tuple[tuple[str, str, str], ...] = (
     ("DEXINUS", "FRED_DEXINUS", "D"),
     ("DEXCHUS", "FRED_DEXCHUS", "D"),
     ("DGS10", "FRED_DGS10", "D"),
+    # Official IMF / OECD / BIS India 2000-2026 historical macro regime series
+    ("INDGDPNQDSMEI", "FRED_INDIA_GDP_NOM_Q", "Q"),
+    ("INDPROINDMISMEI", "FRED_INDIA_IIP_M", "M"),
+    ("INDCPIALLMINMEI", "FRED_INDIA_CPI_M", "M"),
+    ("MANMM101INM189S", "FRED_INDIA_M1_M", "M"),
+    ("IRSTCI01INM156N", "FRED_INDIA_CALL_RATE_M", "M"),
+    ("TRESEGINM052N", "FRED_INDIA_FX_RES_M", "M"),
+    ("RBINBIS", "FRED_INDIA_REER_M", "M"),
+    ("XTEXVA01INM667S", "FRED_INDIA_EXPORTS_M", "M"),
+    ("XTIMVA01INM667S", "FRED_INDIA_IMPORTS_M", "M"),
+    ("QINPAM770A", "FRED_INDIA_PRIV_CREDIT_GDP_Q", "Q"),
+    ("INDB6BLTT02STSAQ", "FRED_INDIA_CAD_PCT_GDP_Q", "Q"),
+    ("QINN628BIS", "FRED_INDIA_HPI_NOM_Q", "Q"),
 )
 
 # Canonical World Bank series mapped by case-insensitive substring match on column header
