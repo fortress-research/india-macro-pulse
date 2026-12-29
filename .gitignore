@@ -14,6 +14,7 @@ data/macro.duckdb.wal
 data/bronze/
 dist/data/
 dist/packs/*.pdf
+logs/
 
 # Keep manual upload drop directory structure
 !data/manual_uploads/.gitkeep
