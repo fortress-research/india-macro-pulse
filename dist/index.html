@@ -532,14 +532,18 @@
     .wt-row.flash-highlight { animation: wtFlash 1.8s ease-out; border-radius: 6px; padding-left: 6px; padding-right: 6px; }
 
     .modal-kpi-grid {
-      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px;
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px;
     }
-    @media (max-width: 680px) { .modal-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 680px) { .modal-kpi-grid { grid-template-columns: 1fr; } }
     .modal-kpi-box {
       background: var(--bg-subtle); border: 1px solid var(--border-quiet); border-radius: 6px; padding: 9px 11px;
     }
     .modal-kpi-k { font-size: 11px; color: var(--text-muted); margin-bottom: 2px; }
     .modal-kpi-v { font-size: 15px; font-weight: 700; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+    .modal-kpi-v.trend-up { color: #15803d; }
+    .modal-kpi-v.trend-down { color: #dc2626; }
+    [data-theme="dark"] .modal-kpi-v.trend-up { color: #4ade80; }
+    [data-theme="dark"] .modal-kpi-v.trend-down { color: #f87171; }
     .modal-kpi-s { font-size: 11px; color: var(--text-secondary); margin-top: 2px; font-variant-numeric: tabular-nums; }
     .modal-def-box {
       margin-top: 12px; padding: 10px 12px; background: var(--bg-subtle);
@@ -1806,8 +1810,7 @@
       state.activeIndByDomain[slug] = ind.indicator_id;
       const cm = computeDomainSeries(slug);
       const effW = (cm.effW[ind.indicator_id] || 0) * 100;
-      const scoreLatest = ind.score_latest;
-      const contribPts = (scoreLatest !== null && scoreLatest !== undefined) ? (scoreLatest * (cm.effW[ind.indicator_id] || 0)).toFixed(2) : '—';
+      const chg = computePeriodChanges(ind);
 
       box.innerHTML = `
         <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
@@ -1830,22 +1833,17 @@
           <div class="modal-kpi-box">
             <div class="modal-kpi-k">Current Raw Value</div>
             <div class="modal-kpi-v">${esc(ind.formatted_value)}</div>
-            <div class="modal-kpi-s">${esc(ind.native_freq)} · ${ind.obs_count} obs</div>
+            <div class="modal-kpi-s">${ind.has_data ? fmtAgeText(ind.obs_date_short, ind.data_age_days) : 'No live data'}</div>
           </div>
           <div class="modal-kpi-box">
-            <div class="modal-kpi-k">3M Change</div>
-            <div class="modal-kpi-v ${ind.direction === 'pos' ? 'pos' : (ind.direction === 'neg' ? 'neg' : '')}">${esc(ind.formatted_delta)}</div>
-            <div class="modal-kpi-s">Obs: ${fmtAgeText(ind.obs_date_short, ind.data_age_days)}</div>
+            <div class="modal-kpi-k">MoM</div>
+            <div class="modal-kpi-v ${chg.mom.cls}">${chg.mom.text}</div>
+            <div class="modal-kpi-s">${esc(chg.mom.sub)}</div>
           </div>
           <div class="modal-kpi-box">
-            <div class="modal-kpi-k">Percentile &amp; Score</div>
-            <div class="modal-kpi-v">${scoreLatest !== null && scoreLatest !== undefined ? scoreLatest.toFixed(0) + ' / 100' : '—'}</div>
-            <div class="modal-kpi-s">${fmtPctile(ind)} · Polarity ${ind.polarity > 0 ? '+1' : '−1'}</div>
-          </div>
-          <div class="modal-kpi-box">
-            <div class="modal-kpi-k">Domain Contribution</div>
-            <div class="modal-kpi-v">${contribPts} pts</div>
-            <div class="modal-kpi-s">${effW.toFixed(1)}% effective weight</div>
+            <div class="modal-kpi-k">YoY</div>
+            <div class="modal-kpi-v ${chg.yoy.cls}">${chg.yoy.text}</div>
+            <div class="modal-kpi-s">${esc(chg.yoy.sub)}</div>
           </div>
         </div>
 
@@ -2100,6 +2098,72 @@
       }
     }
 
+    function computePeriodChanges(ind) {
+      const empty = { text: '—', cls: 'muted', sub: 'Insufficient history' };
+      const dates = ind?.series?.dates || [];
+      const vals = ind?.series?.revised || [];
+      const pts = [];
+      for (let i = 0; i < dates.length; i++) {
+        const v = Number(vals[i]);
+        const ms = Date.parse(String(dates[i]).slice(0, 10) + 'T00:00:00Z');
+        if (Number.isFinite(v) && Number.isFinite(ms)) pts.push({ d: String(dates[i]).slice(0, 10), ms, v });
+      }
+      if (pts.length < 2) return { mom: empty, yoy: empty };
+      const last = pts[pts.length - 1];
+      const fv = String(ind.formatted_value || '');
+      const isPct = fv.includes('%');
+      const isBps = fv.includes('bps');
+      const isMult = fv.endsWith('x');
+
+      function fmtDateShort(iso) {
+        const dt = new Date(iso + 'T00:00:00Z');
+        const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][dt.getUTCMonth()];
+        return `${String(dt.getUTCDate()).padStart(2,'0')} ${mon} ${String(dt.getUTCFullYear()).slice(-2)}`;
+      }
+
+      function findPrior(targetDays, minDays, maxDays) {
+        let best = null;
+        let bestErr = Infinity;
+        for (let i = pts.length - 2; i >= 0; i--) {
+          const gap = (last.ms - pts[i].ms) / 86400000;
+          if (gap < minDays || gap > maxDays) continue;
+          const err = Math.abs(gap - targetDays);
+          if (err < bestErr) { bestErr = err; best = pts[i]; }
+        }
+        return best;
+      }
+
+      function buildMetric(prior, fallbackSub) {
+        if (!prior) return { text: '—', cls: 'muted', sub: fallbackSub };
+        const diff = last.v - prior.v;
+        if (!Number.isFinite(diff)) return empty;
+        const cls = diff > 1e-9 ? 'trend-up' : (diff < -1e-9 ? 'trend-down' : 'muted');
+        const arrow = diff > 1e-9 ? '▲ ' : (diff < -1e-9 ? '▼ ' : '');
+        const sign = diff > 1e-9 ? '+' : '';
+        let valStr = '';
+        if (isPct) {
+          valStr = `${sign}${diff.toFixed(2)} pp`;
+        } else if (isBps) {
+          valStr = `${sign}${diff.toFixed(0)} bps`;
+        } else if (isMult) {
+          valStr = `${sign}${diff.toFixed(2)}x`;
+        } else if (Math.abs(prior.v) > 1e-9) {
+          const pct = (diff / Math.abs(prior.v)) * 100;
+          valStr = `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
+        } else {
+          valStr = `${sign}${diff.toFixed(2)}`;
+        }
+        return { text: `${arrow}${valStr}`, cls, sub: `vs ${fmtDateShort(prior.d)}` };
+      }
+
+      const momPrior = findPrior(30, 15, 65);
+      const yoyPrior = findPrior(365, 300, 430);
+      return {
+        mom: buildMetric(momPrior, ind.native_freq === 'Q' || ind.native_freq === 'A' ? `${ind.native_freq} series` : 'No 1M prior print'),
+        yoy: buildMetric(yoyPrior, 'No 1Y prior print'),
+      };
+    }
+
     function renderIndicatorDeepDiveModal() {
       if (!state.modalInd) return;
       const { slug, indId } = state.modalInd;
@@ -2108,8 +2172,7 @@
       if (!ind) return;
       const cm = computeDomainSeries(slug);
       const effW = (cm.effW[indId] || 0) * 100;
-      const scoreLatest = ind.score_latest;
-      const contribPts = (scoreLatest !== null && scoreLatest !== undefined) ? (scoreLatest * (cm.effW[indId] || 0)).toFixed(2) : '—';
+      const chg = computePeriodChanges(ind);
 
       document.getElementById('modalTitle').textContent = ind.display_name;
       document.getElementById('modalBody').innerHTML = `
@@ -2130,22 +2193,17 @@
           <div class="modal-kpi-box">
             <div class="modal-kpi-k">Current Raw Value</div>
             <div class="modal-kpi-v">${esc(ind.formatted_value)}</div>
-            <div class="modal-kpi-s">${esc(ind.native_freq)} · ${ind.obs_count} obs</div>
+            <div class="modal-kpi-s">${ind.has_data ? fmtAgeText(ind.obs_date_short, ind.data_age_days) : 'No live data'}</div>
           </div>
           <div class="modal-kpi-box">
-            <div class="modal-kpi-k">3M Change</div>
-            <div class="modal-kpi-v ${ind.direction === 'pos' ? 'pos' : (ind.direction === 'neg' ? 'neg' : '')}">${esc(ind.formatted_delta)}</div>
-            <div class="modal-kpi-s">Obs: ${fmtAgeText(ind.obs_date_short, ind.data_age_days)}</div>
+            <div class="modal-kpi-k">MoM</div>
+            <div class="modal-kpi-v ${chg.mom.cls}">${chg.mom.text}</div>
+            <div class="modal-kpi-s">${esc(chg.mom.sub)}</div>
           </div>
           <div class="modal-kpi-box">
-            <div class="modal-kpi-k">Percentile &amp; Score</div>
-            <div class="modal-kpi-v">${scoreLatest !== null && scoreLatest !== undefined ? scoreLatest.toFixed(0) + ' / 100' : '—'}</div>
-            <div class="modal-kpi-s">${fmtPctile(ind)} · Polarity ${ind.polarity > 0 ? '+1' : '−1'}</div>
-          </div>
-          <div class="modal-kpi-box">
-            <div class="modal-kpi-k">Domain Contribution</div>
-            <div class="modal-kpi-v">${contribPts} pts</div>
-            <div class="modal-kpi-s">${effW.toFixed(1)}% effective weight</div>
+            <div class="modal-kpi-k">YoY</div>
+            <div class="modal-kpi-v ${chg.yoy.cls}">${chg.yoy.text}</div>
+            <div class="modal-kpi-s">${esc(chg.yoy.sub)}</div>
           </div>
         </div>
 
