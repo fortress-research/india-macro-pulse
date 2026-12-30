@@ -12,7 +12,6 @@ venv/
 data/macro.duckdb
 data/macro.duckdb.wal
 data/bronze/
-dist/data/
 dist/packs/*.pdf
 logs/
 

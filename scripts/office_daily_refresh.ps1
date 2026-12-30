@@ -29,8 +29,23 @@ if ($Force) { $ArgsList += "--force" }
 $ExitCode = $LASTEXITCODE
 
 # Always guarantee dist/data/*.json reflects the latest DuckDB Gold state
-if (-not (Test-Path (Join-Path $RepoRoot "dist\data\landing.json"))) {
-    & $PythonExe -m src.exporters.build_json *>> $LogFile
+& $PythonExe -m src.exporters.build_json *>> $LogFile
+
+# Auto-publish fresh Indian-IP dist/data/*.json to GitHub Pages so the live team URL stays updated
+$GitExe = "C:\Users\Fortress Intern\AppData\Local\Programs\Git\cmd\git.exe"
+if (-not (Test-Path $GitExe)) {
+    $cmdGit = Get-Command git -ErrorAction SilentlyContinue
+    if ($cmdGit) { $GitExe = $cmdGit.Source }
+}
+if ($GitExe -and (Test-Path $GitExe)) {
+    & $GitExe add dist/data *>> $LogFile
+    & $GitExe diff --cached --quiet -- dist/data
+    if ($LASTEXITCODE -ne 0) {
+        $pubTs = Get-Date -Format "yyyy-MM-dd HH:mm IST"
+        & $GitExe commit -m "data: automated India-IP refresh ($pubTs)" -- dist/data *>> $LogFile
+        & $GitExe push origin main *>> $LogFile
+        Add-Content -Path $LogFile -Value "[$pubTs] Published fresh dist/data to GitHub Pages (origin/main)"
+    }
 }
 
 $tsEnd = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
