@@ -661,8 +661,8 @@ def _extract_cga_tax_and_borrowings(session: Any, *, mode: str = "daily") -> lis
 
     dtl3_map = [
         ("gross tax revenue", "CGA_GROSS_TAX_REVENUE_CR"),
+        ("income other than corporate", "CGA_INCOME_TAX_CR"),
         ("corporate tax", "CGA_CORP_TAX_CR"),
-        ("taxes on income other than corporate", "CGA_INCOME_TAX_CR"),
         ("(customs)", "CGA_CUSTOMS_DUTY_CR"),
         ("union excise duties", "CGA_EXCISE_DUTY_CR"),
     ]

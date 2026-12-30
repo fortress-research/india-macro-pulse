@@ -553,10 +553,21 @@ def _extract_public_all_indices(session: requests.Session) -> ExtractorBundle:
         "NIFTY 500": "NSE_NIFTY500",
         "NIFTY MIDCAP 150": "NSE_MIDCAP150",
         "NIFTY SMALLCAP 250": "NSE_SMALLCAP250",
+        "NIFTY BANK": "NSE_BANK",
     }
+    sectoral_names = {
+        "NIFTY AUTO", "NIFTY BANK", "NIFTY ENERGY", "NIFTY FMCG",
+        "NIFTY INFRASTRUCTURE", "NIFTY IT", "NIFTY METAL", "NIFTY PHARMA", "NIFTY REALTY",
+    }
+    sectoral_pchanges: list[float] = []
     records: list[ObservationRecord] = []
     for row in rows:
-        prefix = index_map.get(str(row.get("index") or "").strip().upper())
+        idx_upper = str(row.get("index") or "").strip().upper()
+        if idx_upper in sectoral_names:
+            pc = _parse_float(row.get("percentChange"))
+            if pc is not None:
+                sectoral_pchanges.append(pc)
+        prefix = index_map.get(idx_upper)
         if not prefix:
             continue
         for field, suffix in (("last", "CLOSE"), ("pe", "PE"), ("pb", "PB"), ("dy", "DIV_YIELD")):
@@ -573,6 +584,15 @@ def _extract_public_all_indices(session: requests.Session) -> ExtractorBundle:
                     "base_year": "NA",
                 }
             )
+    if sectoral_pchanges:
+        records.append(
+            {
+                "series_id": "NSE_SECTORAL_RET_PCT",
+                "obs_date": obs_date,
+                "value": round(sum(sectoral_pchanges) / len(sectoral_pchanges), 3),
+                "base_year": "NA",
+            }
+        )
 
     if not records:
         raise ValueError("NSE allIndices API returned zero Nifty benchmark valuation rows")

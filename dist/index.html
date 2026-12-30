@@ -962,7 +962,6 @@
             <div class="seg" id="healthViewFilter" role="tablist" aria-label="Select indicator universe">
               <button class="seg-btn active" data-hv="standalone">Standalone (293)</button>
               <button class="seg-btn" data-hv="consolidated">Consolidated (89)</button>
-              <button class="seg-btn" data-hv="core">Core Gold (94)</button>
             </div>
           </div>
           <div class="section-bar-right">
@@ -2976,19 +2975,13 @@
           opt.textContent = d.domain;
           domSel.appendChild(opt);
         });
-        const lpOpt = document.createElement('option');
-        lpOpt.value = 'landing';
-        lpOpt.textContent = 'Landing Page Indicators';
-        domSel.appendChild(lpOpt);
       }
 
-      if (state.healthView !== 'core') {
-        try {
-          await ensureCatalogLoaded();
-        } catch (err) {
-          document.getElementById('healthTrackerSummary').textContent = `Could not load catalog views: ${err.message}`;
-          return;
-        }
+      try {
+        await ensureCatalogLoaded();
+      } catch (err) {
+        document.getElementById('healthTrackerSummary').textContent = `Could not load catalog views: ${err.message}`;
+        return;
       }
 
       // Update view tab labels with live totals
@@ -2999,10 +2992,6 @@
           b.textContent = `Standalone (${CATALOG_VIEWS.counts.standalone_live}/${CATALOG_VIEWS.counts.standalone_total})`;
         } else if (b.dataset.hv === 'consolidated' && CATALOG_VIEWS?.counts) {
           b.textContent = `Consolidated (${CATALOG_VIEWS.counts.consolidated_live}/${CATALOG_VIEWS.counts.consolidated_total})`;
-        } else if (b.dataset.hv === 'core' && DOM_INDEXES?.catalog) {
-          const tot = DOM_INDEXES.catalog.reduce((a, d) => a + (d.indicators?.length || 0), 0);
-          const liv = DOM_INDEXES.catalog.reduce((a, d) => a + (d.indicators || []).filter(i => i.has_data).length, 0);
-          b.textContent = `Core Gold (${liv}/${tot})`;
         }
       });
 

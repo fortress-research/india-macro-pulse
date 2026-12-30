@@ -343,7 +343,7 @@ def _extract_t15_sectoral_credit(session: Any, html: str, *, table_url: str | No
         (("3. services",), "RBI_CREDIT_SERVICES_CR", "RBI_CREDIT_SERVICES_YOY"),
         (("non-banking financial",), "RBI_CREDIT_NBFC_CR", "RBI_CREDIT_NBFC_YOY"),
         (("4. personal loans",), "RBI_CREDIT_PERSONAL_CR", "RBI_CREDIT_PERSONAL_YOY"),
-        (("loans against gold jewellery",), "RBI_GOLD_LOAN_OUTSTANDING_CR", "RBI_GOLD_LOAN_YOY"),
+        (("loan against gold jewellery", "loans against gold jewellery"), "RBI_GOLD_LOAN_OUTSTANDING_CR", "RBI_GOLD_LOAN_YOY"),
     ]
     records: list[ObservationRecord] = []
     seen: set[str] = set()

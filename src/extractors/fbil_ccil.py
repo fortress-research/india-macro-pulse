@@ -474,6 +474,51 @@ def _extract_rbi_sdl_10y_auction(
     }
 
 
+SBI_FD_URL = "https://sbi.co.in/web/interest-rates/deposit-rates/retail-domestic-term-deposits"
+
+
+def _extract_sbi_fd_rates(session: Any) -> ExtractorBundle:
+    """Extract SBI Retail Domestic Term Deposit Card Rates (1-2Y, 3-5Y, >5Y) from sbi.co.in."""
+    import io
+
+    import pandas as pd
+
+    resp = fetch_with_retry(SBI_FD_URL, session=session, timeout=25)
+    tbls = pd.read_html(io.StringIO(resp.text), flavor="lxml")
+    if not tbls:
+        raise ValueError("SBI FD page returned zero HTML tables")
+
+    obs_date = dt.date.today()
+    records: list[ObservationRecord] = []
+    # Table 0 has MultiIndex columns: (Tenor, Public, Senior Citizen)
+    t0 = tbls[0]
+    tenors = [str(c).lower() for c in t0.columns[0]] if hasattr(t0.columns[0], "__iter__") and not isinstance(t0.columns[0], str) else []
+    pub_vals = list(t0.columns[1]) if len(t0.columns) > 1 and hasattr(t0.columns[1], "__iter__") and not isinstance(t0.columns[1], str) else []
+
+    if tenors and len(tenors) == len(pub_vals):
+        for tenor, raw_v in zip(tenors, pub_vals):
+            try:
+                v = float(str(raw_v).replace("%", "").replace("*", "").strip())
+            except ValueError:
+                continue
+            if "1 year to less than 2" in tenor:
+                records.append({"series_id": "SBI_FD_1_2Y_PCT", "obs_date": obs_date, "value": v, "base_year": "NA"})
+            elif "3 years to less than 5" in tenor:
+                records.append({"series_id": "SBI_FD_3_5Y_PCT", "obs_date": obs_date, "value": v, "base_year": "NA"})
+            elif "5 years and up to 10" in tenor:
+                records.append({"series_id": "SBI_FD_GT5Y_PCT", "obs_date": obs_date, "value": v, "base_year": "NA"})
+
+    if not records:
+        raise ValueError("SBI Retail Term Deposit table parsed zero card rates")
+    return {
+        "filename": f"sbi_fd_rates_{obs_date.isoformat()}.html",
+        "raw_bytes": resp.content,
+        "native_freq": "M",
+        "records": records,
+        "source_url": SBI_FD_URL,
+    }
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Fetch daily FBIL/RBI rates & yields, CCIL/RBI WACR & TREPS, RBI 10Y SDL auctions, and historical India 10Y G-Sec & 91D T-Bill."""
     session = build_session()
@@ -519,6 +564,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
                 ),
             ),
             ("FRED India 91D", _extract_india_3m_tbill_history),
+            ("SBI Retail FD Rates", lambda: _extract_sbi_fd_rates(session)),
         ]
         for label, fn in subfeeds:
             try:

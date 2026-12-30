@@ -246,6 +246,45 @@ def _parse_wb_workbook(raw_bytes: bytes) -> list[ObservationRecord]:
     return records
 
 
+WB_EM_MACRO_URL = (
+    "https://api.worldbank.org/v2/country/IND;CHN;BRA;IDN;MEX/indicator/NY.GDP.MKTP.KD.ZG"
+    "?format=json&date=2000:2026&per_page=500"
+)
+
+
+def _extract_wb_em_macro(session: Any) -> ExtractorBundle:
+    """Fetch 2000-2025 EM-5 (India, China, Brazil, Indonesia, Mexico) Real GDP Growth via World Bank API."""
+    resp = fetch_with_retry(WB_EM_MACRO_URL, session=session, timeout=30)
+    payload = resp.json()
+    rows = payload[1] if isinstance(payload, list) and len(payload) > 1 and isinstance(payload[1], list) else []
+    by_year: dict[int, list[float]] = {}
+    for row in rows:
+        yr_str = str(row.get("date") or "")
+        val = row.get("value")
+        if yr_str.isdigit() and val is not None:
+            by_year.setdefault(int(yr_str), []).append(float(val))
+    records: list[ObservationRecord] = [
+        {
+            "series_id": "WB_EM_GDP_GROWTH_AVG",
+            "obs_date": dt.date(yr, 12, 31),
+            "value": round(sum(vals) / len(vals), 2),
+            "base_year": "NA",
+        }
+        for yr, vals in sorted(by_year.items())
+        if vals
+    ]
+    if not records:
+        raise ValueError("World Bank EM Macro Tracker API returned zero observations")
+    logger.info("World Bank EM-5 GDP Growth -> %d annual rows", len(records))
+    return {
+        "filename": "wb_em5_gdp_growth.json",
+        "raw_bytes": resp.content,
+        "native_freq": "A",
+        "records": records,
+        "source_url": WB_EM_MACRO_URL,
+    }
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """
     Fetch full-history FRED series (via FRED_API_KEY REST API when configured, else CSV)
@@ -310,6 +349,11 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         except Exception as exc:
             logger.error("global_fred_wb sub-feed FAILED [World Bank Pink Sheet]: %s", exc)
             failures.append(f"World Bank Pink Sheet: {exc}")
+        try:
+            bundles.append(_extract_wb_em_macro(wb_session))
+        except Exception as exc:
+            logger.error("global_fred_wb sub-feed FAILED [World Bank EM Macro]: %s", exc)
+            failures.append(f"World Bank EM Macro: {exc}")
     finally:
         wb_session.close()
 
