@@ -805,6 +805,99 @@ def _infer_is_stale(dates: list[str], age_days: int | None, gold_stale: bool | N
     return age_days > 45
 
 
+# Canonical deduplication: map duplicate standalone IDs -> kept canonical standalone ID.
+# Eliminates 66 exact/semantic duplicates (Report Extract & Landing Page repeats) while
+# preserving every Consolidated Indicator constituent link via alias resolution.
+DUPLICATE_STANDALONE_TO_CANONICAL: dict[str, str] = {
+    # Domain 1 duplicates
+    "S_032": "S_016",  # GST E-Way Bills -> Inter-State E-Way Bills
+    "S_034": "S_015",  # Electricity Units Consumed -> Energy Met YoY
+    "S_035": "S_017",  # Port Cargo Volumes -> Major & Minor Port Cargo
+    "S_037": "S_013",  # Infrastructure Orders -> Exchange Order-Win Diffusion
+    "S_038": "S_005",  # Cement Production -> Cement Output (3M YoY)
+    "S_041": "S_020",  # Petroleum Consumption (Total) -> Diesel Consumption
+    "S_356": "S_027",  # Landing IIP -> Index of Industrial Production (IIP)
+    # Domain 2 duplicates
+    "S_073": "S_093",  # Consumer Sentiment Index Total/Urban/Rural -> Index of Consumer Sentiments — Total
+    "S_076": "S_057",  # Pan-India Residential Price/sqft -> RBI Housing Price Index (HPI)
+    "S_077": "S_066",  # PV Wholesale Sales -> Wholesale Passenger Vehicle (PV) Sales (% YoY)
+    "S_078": "S_067",  # 2W Wholesale Sales -> Wholesale 2-Wheeler (2W) Sales (% YoY)
+    "S_079": "S_068",  # CV Wholesale Sales -> Wholesale Commercial Vehicle (CV) Sales (% YoY)
+    "S_080": "S_043",  # Passenger Car Retail -> Vahan PV Retail Registrations
+    "S_081": "S_042",  # 2-Wheeler Retail -> Vahan 2W Retail Registrations
+    "S_083": "S_044",  # Agriculture Tractor Retail -> Vahan Tractor Retail Registrations
+    "S_084": "S_065",  # Retail EV Sales -> Retail EV Sales (% YoY)
+    "S_085": "S_059",  # Domestic Airline Passenger Traffic -> Domestic Air Passengers
+    "S_086": "S_069",  # International Airline Passenger Traffic -> International Airline Passengers (% YoY)
+    "S_089": "S_060",  # Hotels ARR -> City Hotel Prices (ADR Proxy)
+    "S_090": "S_061",  # Fuel Consumption (Petrol + Diesel) -> Petrol Consumption
+    "S_096": "S_051",  # Digital Payments (incl. UPI) -> UPI P2M Value
+    "S_097": "S_052",  # Credit Card Spends -> Credit Card POS & E-Commerce Spend
+    "S_098": "S_074",  # Online Transactions Volume -> Online Transaction Volume (% YoY)
+    "S_101": "S_023",  # Naukri JobSpeak Index -> Naukri JobSpeak by Industry
+    "S_102": "S_047",  # Rural Work Demand (MGNREGA) -> MGNREGA Work Demand
+    "S_103": "S_048",  # Reservoir Storage & Monsoon -> Reservoir Storage vs 10Y Avg
+    "S_104": "S_129",  # Foodgrain Procurement & Buffer Stocks -> FCI Foodgrain Stocks vs Buffer Norm
+    # Domain 3 duplicates
+    "S_130": "S_121",  # Domestic Rebar Steel Price -> Steel Price
+    "S_142": "S_064",  # Gold Price (USD/oz) -> Gold Price Growth
+    "S_144": "S_121",  # Domestic HRC Steel Price -> Steel Price
+    "S_145": "S_120",  # Cement Prices -> Cement Price
+    "S_146": "S_138",  # Electricity Gen Non-Renewable -> Non-Renewable Electricity Generation
+    "S_147": "S_137",  # Electricity Gen Renewable -> Renewable Electricity Generation
+    "S_148": "S_139",  # Installed Power Capacity (reverse wording) -> Installed Power Capacity
+    "S_354": "S_105",  # Landing CPI -> Headline CPI
+    # Domain 4 duplicates
+    "S_175": "S_169",  # Currency in Circulation (CIC) -> Currency in Circulation (CIC) Growth
+    "S_176": "S_150",  # Enduring / Durable Liquidity -> Durable Liquidity (% NDTL)
+    "S_178": "S_154",  # 10-Year G-Sec Yield (India) -> G-Sec Yields (2Y / 5Y / 10Y)
+    "S_182": "S_194",  # SCB Credit to Industry -> Large Industry Credit Growth
+    "S_183": "S_193",  # SCB Credit to MSME -> MSME Credit Growth
+    "S_185": "S_171",  # Private Banks MCLR -> Private vs PSU Bank MCLR
+    "S_186": "S_171",  # PSU Banks MCLR -> Private vs PSU Bank MCLR
+    "S_187": "S_172",  # SBI FD Rate -> SBI FD Rates (3-5 Yr & >5 Yr)
+    "S_357": "S_167",  # Landing M0 -> Reserve Money (M0)
+    "S_358": "S_151",  # Landing M1 -> M1 Growth (vs Nominal GDP)
+    "S_359": "S_152",  # Landing M2 -> M2 Growth
+    # Domain 6 duplicates
+    "S_062": "S_223",  # Personal Income Tax 12M (D2) -> Net Personal Income Tax (12M Buoyancy)
+    "S_234": "S_233",  # Capital Outlay -> Capital Expenditure — Centre (Total)
+    "S_240": "S_225",  # Major Subsidies -> Food/Fertiliser/Petroleum Subsidy Run-Rates
+    "S_241": "S_232",  # Ministry-Wise Expenditure -> Total Expenditure (Centre)
+    "S_254": "S_218",  # Centre's Gross Fiscal Deficit -> Fiscal Deficit % of BE
+    # Domain 7 duplicates
+    "S_282": "S_265",  # Forex Reserves (India) -> Weekly FX Reserves
+    "S_285": "S_019",  # Import of Capital Goods -> Non-Oil Non-Gold Capital Goods Imports
+    "S_288": "S_262",  # Current Account Deficit / Balance -> CAD % of GDP
+    "S_298": "S_289",  # DXY (D8) -> US Dollar Index (DXY)
+    "S_319": "S_271",  # FDI Inflows (D8) -> Gross FDI by Sector / State
+    "S_353": "S_270",  # Landing Crude Oil -> Indian Basket Crude
+    # Domain 8 duplicates
+    "S_317": "S_303",  # Mutual Fund Net Inflows — Equity -> MF Implied Net Flows by Category
+    "S_318": "S_314",  # Mutual Fund Net Inflows — Debt -> Debt Mutual Fund Net Inflows
+    "S_351": "S_294",  # Landing FII Flows -> FPI Flows % of Free Float
+    "S_352": "S_301",  # Landing DII Flows -> Daily DII Flows — Mutual Funds
+    # Domain 9 duplicates
+    "S_346": "S_344",  # NSE Sectoral 1Y Forward P/E -> Sectoral 1Y Forward P/E Heatmap
+    "S_347": "S_058",  # Pan-India Housing Sales -> Anarock Residential Absorption
+    "S_348": "S_056",  # Pan-India New Launches -> RERA Project Launches
+    "S_349": "S_075",  # Pan-India Unsold Inventory -> Pan-India Housing Unsold Inventory (% YoY)
+    "S_350": "S_057",  # Pan-India Residential Price/sqft -> RBI Housing Price Index (HPI)
+}
+
+# Exact duplicate or single-constituent repeat consolidated rows removed (97 -> 89)
+DUPLICATE_CONSOLIDATED_IDS: set[str] = {
+    "C_026",  # Exact duplicate of C_003 (Heavy-Capex Core Sub-Basket)
+    "C_031",  # Exact duplicate of C_001 (India Freight & Logistics Pulse)
+    "C_039",  # Exact duplicate of C_006 (Housing Cycle Composite)
+    "C_079",  # Exact duplicate of C_010 (Global Risk Appetite & EM Liquidity Gauge)
+    "C_088",  # Exact duplicate of C_023 (Equity Risk-Reward Matrix: BYEY + ROE)
+    "C_092",  # Single-constituent repeat of S_342 (CAPE Ratio)
+    "C_093",  # Single-constituent repeat of S_343 (Nifty Forward PE 1Y)
+    "C_097",  # Repeats C_050 (M1/M2) + C_055 (Reserve Money M0)
+}
+
+
 def export_catalog_views(
     store: MacroStore,
     *,
@@ -864,6 +957,8 @@ def export_catalog_views(
     standalone_items: list[dict[str, Any]] = []
     series_payload: dict[str, dict[str, list[Any]]] = {}
     by_norm: dict[str, dict[str, Any]] = {}
+    by_sid: dict[str, dict[str, Any]] = {}
+    dropped_norm_to_canonical_sid: dict[str, str] = {}
 
     for idx, row in enumerate(s2.iter_rows(min_row=2, values_only=True), start=1):
         domain = str(row[0] or "").strip()
@@ -871,8 +966,14 @@ def export_catalog_views(
         name = str(row[2] or "").strip()
         if not name:
             continue
-        dom_num, dom_slug, dom_short = DOMAIN_SLUGS.get(domain, (9, "domain_9", domain))
         sid = f"S_{idx:03d}"
+        if sid in DUPLICATE_STANDALONE_TO_CANONICAL:
+            dropped_norm_to_canonical_sid[_norm(name)] = DUPLICATE_STANDALONE_TO_CANONICAL[sid]
+            continue
+        # Move the sole non-duplicate Landing Page item (S_355 WPI) into Domain 3 (Inflation & Prices)
+        if sid == "S_355" and domain == "Landing Page Indicators":
+            domain = "3. Inflation & Prices"
+        dom_num, dom_slug, dom_short = DOMAIN_SLUGS.get(domain, (9, "domain_9", domain))
 
         spec = SINGLE_SERIES_MAP.get(_norm(name))
         has_data = False
@@ -937,16 +1038,26 @@ def export_catalog_views(
             "direction": short_dir,
         }
         standalone_items.append(item)
+        by_sid[sid] = item
         # Prefer first match (domain-specific row over Landing Page Indicators row)
         by_norm.setdefault(_norm(name), item)
 
-    # Build Consolidated Indicators (97 rows across Tiers 1, 2, 3)
+    # Alias dropped duplicate names -> their canonical kept standalone item so Consolidated
+    # Indicator constituent lookups resolve seamlessly with zero broken links.
+    for dropped_norm, canon_sid in dropped_norm_to_canonical_sid.items():
+        if canon_sid in by_sid:
+            by_norm.setdefault(dropped_norm, by_sid[canon_sid])
+
+    # Build Consolidated Indicators (filtered to unique composites)
     consolidated_items: list[dict[str, Any]] = []
     for idx, row in enumerate(s3.iter_rows(min_row=2, values_only=True), start=1):
         tier_raw = str(row[0] or "").strip()
         domain = str(row[1] or "").strip()
         name = str(row[2] or "").strip()
         if not name:
+            continue
+        cid = f"C_{idx:03d}"
+        if cid in DUPLICATE_CONSOLIDATED_IDS:
             continue
         if "Tier 1" in tier_raw:
             tier_code, tier_label = "T1", "Tier 1 · Core Index"
@@ -956,7 +1067,6 @@ def export_catalog_views(
             tier_code, tier_label = "T3", "Tier 3 · Combined Group"
 
         dom_num, dom_slug, dom_short = DOMAIN_SLUGS.get(domain, (9, "domain_9", domain))
-        cid = f"C_{idx:03d}"
 
         parsed_c = _parse_constituents(row[3])
         linked_c: list[dict[str, Any]] = []
@@ -1044,8 +1154,10 @@ def export_catalog_views(
         "counts": {
             "standalone_total": len(standalone_items),
             "standalone_live": sum(1 for x in standalone_items if x["has_data"]),
+            "standalone_dedup_removed": len(DUPLICATE_STANDALONE_TO_CANONICAL),
             "consolidated_total": len(consolidated_items),
             "consolidated_live": sum(1 for x in consolidated_items if x["has_data"]),
+            "consolidated_dedup_removed": len(DUPLICATE_CONSOLIDATED_IDS),
             "tier_1": sum(1 for x in consolidated_items if x["tier_code"] == "T1"),
             "tier_2": sum(1 for x in consolidated_items if x["tier_code"] == "T2"),
             "tier_3": sum(1 for x in consolidated_items if x["tier_code"] == "T3"),

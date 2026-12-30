@@ -147,11 +147,13 @@ def test_catalog_views_standalone_and_consolidated_integrity(tmp_path: Path) -> 
     assert "catalog_series" in written
     views = _strict_load_json(tmp_path / "catalog_views.json")
     series = _strict_load_json(tmp_path / "catalog_series.json")
-    assert views["counts"]["standalone_total"] == 359
-    assert views["counts"]["consolidated_total"] == 97
+    assert views["counts"]["standalone_total"] == 293
+    assert views["counts"]["standalone_dedup_removed"] == 66
+    assert views["counts"]["consolidated_total"] == 89
+    assert views["counts"]["consolidated_dedup_removed"] == 8
     assert views["counts"]["tier_1"] == 13
     assert views["counts"]["tier_2"] == 11
-    assert views["counts"]["tier_3"] == 73
+    assert views["counts"]["tier_3"] == 65
     assert views["counts"]["standalone_live"] > 100
     assert views["counts"]["consolidated_live"] > 50
     # Every live indicator must have matching non-empty date/value arrays
