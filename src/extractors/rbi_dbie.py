@@ -354,7 +354,7 @@ def _extract_t15_sectoral_credit(session: Any, html: str, *, table_url: str | No
         lbl = next((_normalize_row_label(c) for c in row[:3] if c is not None and str(c).strip()), "")
         for prefixes, cr_id, yoy_id in targets:
             matched = any(
-                lbl.startswith(p) or (p == "non-banking financial" and p in lbl)
+                lbl.startswith(p) or ((p == "non-banking financial" or "gold jewellery" in p) and p in lbl)
                 for p in prefixes
             )
             if matched and cr_id not in seen:
@@ -723,6 +723,26 @@ def _extract_rbi_obicus(session: Any) -> ExtractorBundle:
                             "fy_label": fy_label,
                         }
                     )
+            if "Order Books" in wb.sheetnames:
+                ws_ob = wb["Order Books"]
+                for row in ws_ob.iter_rows(values_only=True):
+                    if not row or len(row) < 4:
+                        continue
+                    parsed_ob = _parse_obicus_quarter(str(row[0] or ""))
+                    if not parsed_ob:
+                        continue
+                    obs_d_ob, fy_ob = parsed_ob
+                    new_ob = _parse_float(row[3])
+                    if new_ob is not None and new_ob > 0:
+                        records.append(
+                            {
+                                "series_id": "RBI_OBICUS_ORDER_BOOKS_CR",
+                                "obs_date": obs_d_ob,
+                                "value": new_ob,
+                                "base_year": "NA",
+                                "fy_label": fy_ob,
+                            }
+                        )
         finally:
             wb.close()
         if records:
@@ -1307,6 +1327,91 @@ def _extract_rbi_hbsie(session: Any) -> list[ExtractorBundle]:
             wb.close()
         if recs:
             bundles.append({"filename": "rbi_hbsie_t145_external_debt.xlsx", "raw_bytes": r145.content, "native_freq": "A", "records": recs, "source_url": u})
+
+    # T59: Structure of Interest Rates (Fresh WALR, 1Y MCLR Median, WADTDR)
+    if 59 in table_urls:
+        u, raw, rows = _load_rows(59)
+        recs = []
+        for row in rows:
+            obs_d = _fy_end_date(row[1] if len(row) > 1 else None)
+            if not obs_d or len(row) < 13:
+                continue
+            walr_f = _parse_float(row[10])
+            mclr_1y = _parse_float(row[11])
+            wadtdr = _parse_float(row[12])
+            if walr_f is not None:
+                recs.append({"series_id": "RBI_FRESH_WALR", "obs_date": obs_d, "value": walr_f, "base_year": "NA"})
+            if mclr_1y is not None:
+                recs.append({"series_id": "RBI_MCLR_1Y_MEDIAN_PCT", "obs_date": obs_d, "value": mclr_1y, "base_year": "NA"})
+            if wadtdr is not None:
+                recs.append({"series_id": "RBI_WADTDR_PCT", "obs_date": obs_d, "value": wadtdr, "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t59_interest_rates.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    # T173: Monthly Liquidity Aggregates (L1) & T175: Monthly RBI OMO Net
+    month_map_full = {
+        "april": 4, "may": 5, "june": 6, "july": 7, "august": 8, "september": 9,
+        "october": 10, "november": 11, "december": 12, "january": 1, "february": 2, "march": 3,
+    }
+    if 173 in table_urls:
+        u, raw, rows = _load_rows(173)
+        recs = []
+        cur_fy_start: int | None = None
+        for row in rows:
+            lbl = str(row[1] or "").strip() if len(row) > 1 else ""
+            m_fy = re.match(r"^(20\d{2})\s*[-–]\s*\d{2}", lbl)
+            if m_fy:
+                cur_fy_start = int(m_fy.group(1))
+                continue
+            mon = month_map_full.get(lbl.lower())
+            if cur_fy_start and mon and len(row) > 4:
+                l1_val = _parse_float(row[4])
+                if l1_val is not None:
+                    cal_yr = cur_fy_start if mon >= 4 else cur_fy_start + 1
+                    recs.append({"series_id": "RBI_LIQUIDITY_L1_CR", "obs_date": _month_end(cal_yr, mon), "value": l1_val, "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t173_liquidity.xlsx", "raw_bytes": raw, "native_freq": "M", "records": recs, "source_url": u})
+
+    if 175 in table_urls:
+        u, raw, rows = _load_rows(175)
+        recs = []
+        cur_fy_start = None
+        for row in rows:
+            lbl = str(row[1] or "").strip() if len(row) > 1 else ""
+            m_fy = re.match(r"^(20\d{2})\s*[-–]\s*\d{2}", lbl)
+            if m_fy:
+                cur_fy_start = int(m_fy.group(1))
+                continue
+            mon = month_map_full.get(lbl.lower())
+            if cur_fy_start and mon and len(row) > 4:
+                omo_net = _parse_float(row[4])
+                if omo_net is not None:
+                    cal_yr = cur_fy_start if mon >= 4 else cur_fy_start + 1
+                    recs.append({"series_id": "RBI_OMO_NET_CR", "obs_date": _month_end(cal_yr, mon), "value": omo_net, "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t175_omo.xlsx", "raw_bytes": raw, "native_freq": "M", "records": recs, "source_url": u})
+
+    # T214: Certificates of Deposit (Midpoint Rate of Interest %)
+    if 214 in table_urls:
+        u, raw, rows = _load_rows(214)
+        recs = []
+        for row in rows:
+            for d_col, r_col in ((1, 3), (4, 6)):
+                if len(row) <= r_col:
+                    continue
+                d_cell = row[d_col]
+                if not isinstance(d_cell, (dt.datetime, dt.date)):
+                    continue
+                obs_d = d_cell.date() if isinstance(d_cell, dt.datetime) else d_cell
+                if obs_d.year < 2005:
+                    continue
+                rate_str = str(row[r_col] or "")
+                nums = [float(x) for x in re.findall(r"\d+\.\d+", rate_str)]
+                if nums:
+                    mid_r = round(sum(nums) / len(nums), 3)
+                    recs.append({"series_id": "RBI_CD_RATE_PCT", "obs_date": obs_d, "value": mid_r, "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t214_cd_rates.xlsx", "raw_bytes": raw, "native_freq": "F", "records": recs, "source_url": u})
 
     if not bundles:
         raise ValueError("RBI HBSIE parsed zero multi-decade workbooks")
