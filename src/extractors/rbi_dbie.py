@@ -1138,6 +1138,181 @@ def _extract_rbi_ecb_filings(session: Any, *, mode: str = "daily") -> list[Extra
     return bundles
 
 
+RBI_HBSIE_URL = "https://www.rbi.org.in/Scripts/AnnualPublications.aspx?head=Handbook%20of%20Statistics%20on%20Indian%20Economy"
+
+
+def _fy_end_date(fy_cell: Any) -> dt.date | None:
+    s = str(fy_cell or "").strip()
+    m = re.match(r"^(19\d{2}|20\d{2})\s*[-–]\s*(\d{2})", s)
+    if not m:
+        return None
+    end_yr = int(m.group(1)) + 1
+    if end_yr < 2000:
+        return None
+    return dt.date(end_yr, 3, 31)
+
+
+def _extract_rbi_hbsie(session: Any) -> list[ExtractorBundle]:
+    """
+    Extract multi-decade (2000-2026) official Excel tables from RBI Handbook of Statistics
+    on Indian Economy (HBSIE):
+      - T36: Money Stock Components (Currency with Public, Demand/Time Deposits, M3)
+      - T50: SCB Gross NPA Ratio (2014-2025)
+      - T96: State Govt Expenditure (State Capex & Revenue/Committed Exp %)
+      - T102: Centre & State Net Market Borrowings
+      - T106: Central & Combined Government Liabilities
+      - T145: India's External Debt (Short-Term External Debt, US$ Mn, 2008-2025)
+    """
+    resp = fetch_with_retry(RBI_HBSIE_URL, session=session, timeout=25)
+    table_urls: dict[int, str] = {}
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", resp.text, re.S | re.I):
+        m_x = re.search(r'https?://rbidocs\.rbi\.org\.in/[^\s"\'<>]+\.xlsx?', tr, re.I)
+        if not m_x:
+            continue
+        txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", tr)).strip()
+        m_t = re.search(r"Table\s+(\d+)\s*:", txt, re.I)
+        if m_t:
+            table_urls[int(m_t.group(1))] = m_x.group(0)
+
+    bundles: list[ExtractorBundle] = []
+
+    def _load_rows(tnum: int) -> tuple[str, bytes, list[tuple[Any, ...]]]:
+        u = table_urls[tnum]
+        r = fetch_with_retry(u, session=session, timeout=30)
+        wb = openpyxl.load_workbook(io.BytesIO(r.content), read_only=True, data_only=True)
+        try:
+            ws = wb[wb.sheetnames[0]]
+            return u, r.content, list(ws.iter_rows(values_only=True))
+        finally:
+            wb.close()
+
+    # T36: Money Stock Components (2000-2026)
+    if 36 in table_urls:
+        u, raw, rows = _load_rows(36)
+        recs: list[ObservationRecord] = []
+        for row in rows:
+            obs_d = _fy_end_date(row[1] if len(row) > 1 else None)
+            if not obs_d or len(row) < 9:
+                continue
+            cwp = _parse_float(row[4])
+            oth = _parse_float(row[5]) or 0.0
+            dd = _parse_float(row[7])
+            td = _parse_float(row[8])
+            if cwp is not None:
+                recs.append({"series_id": "RBI_CURRENCY_WITH_PUBLIC_CR", "obs_date": obs_d, "value": cwp, "base_year": "NA"})
+            if dd is not None:
+                recs.append({"series_id": "RBI_DEMAND_DEPOSITS_CR", "obs_date": obs_d, "value": dd, "base_year": "NA"})
+            if td is not None:
+                recs.append({"series_id": "RBI_TIME_DEPOSITS_CR", "obs_date": obs_d, "value": td, "base_year": "NA"})
+            if cwp is not None and dd is not None and td is not None:
+                recs.append({"series_id": "RBI_M3_MONEY_SUPPLY", "obs_date": obs_d, "value": round(cwp + oth + dd + td, 2), "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t36_money_stock.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    # T50: SCB Gross NPA % (2014-2025)
+    if 50 in table_urls:
+        u, raw, rows = _load_rows(50)
+        recs = []
+        in_scb = False
+        for row in rows:
+            lbl = str(row[1] or "").strip().lower() if len(row) > 1 else ""
+            if lbl == "scheduled commercial banks":
+                in_scb = True
+                continue
+            if in_scb:
+                if lbl and not re.match(r"^(19|20)\d{2}", lbl):
+                    break  # Next bank group section
+                obs_d = _fy_end_date(row[1] if len(row) > 1 else None)
+                gnpa_pct = _parse_float(row[5]) if len(row) > 5 else None
+                if obs_d and gnpa_pct is not None:
+                    recs.append({"series_id": "BASEL_SYSTEM_GNPA_PCT", "obs_date": obs_d, "value": gnpa_pct, "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t50_scb_gnpa.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    # T96: State Govt Expenditure (State Capex & Revenue/Committed Exp %)
+    if 96 in table_urls:
+        u, raw, rows = _load_rows(96)
+        recs = []
+        for row in rows:
+            obs_d = _fy_end_date(row[1] if len(row) > 1 else None)
+            if not obs_d or len(row) < 7:
+                continue
+            rev_exp = _parse_float(row[2])
+            cap_exp = _parse_float(row[3])
+            tot_exp = _parse_float(row[6])
+            if cap_exp is not None:
+                recs.append({"series_id": "CAG_STATE_CAPEX_CR", "obs_date": obs_d, "value": cap_exp, "base_year": "NA"})
+            if rev_exp is not None and tot_exp and tot_exp > 0:
+                recs.append({"series_id": "RBI_STATE_REVENUE_EXP_PCT", "obs_date": obs_d, "value": round((rev_exp / tot_exp) * 100.0, 2), "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t96_state_exp.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    # T102: Centre & State Net Market Borrowings (2000-2026)
+    if 102 in table_urls:
+        u, raw, rows = _load_rows(102)
+        recs = []
+        for row in rows:
+            obs_d = _fy_end_date(row[1] if len(row) > 1 else None)
+            if not obs_d or len(row) < 6:
+                continue
+            st_net = _parse_float(row[5])
+            if st_net is not None:
+                recs.append({"series_id": "RBI_STATE_NET_BORROWINGS_CR", "obs_date": obs_d, "value": st_net, "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t102_market_borrowings.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    # T106: Combined Liabilities of Centre & States (2000-2026)
+    if 106 in table_urls:
+        u, raw, rows = _load_rows(106)
+        recs = []
+        for row in rows:
+            obs_d = _fy_end_date(row[1] if len(row) > 1 else None)
+            if not obs_d or len(row) < 8:
+                continue
+            cen_tot = _parse_float(row[4])
+            comb_tot = _parse_float(row[7])
+            if cen_tot is not None:
+                recs.append({"series_id": "RBI_CENTRAL_DEBT_CR", "obs_date": obs_d, "value": cen_tot, "base_year": "NA"})
+            if comb_tot is not None:
+                recs.append({"series_id": "RBI_GEN_GOVT_DISBURSEMENTS_CR", "obs_date": obs_d, "value": comb_tot, "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t106_govt_liabilities.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    # T145: India's External Debt - US Dollar (Short-Term Debt, 2008-2025)
+    if 145 in table_urls:
+        u = table_urls[145]
+        r145 = fetch_with_retry(u, session=session, timeout=30)
+        wb = openpyxl.load_workbook(io.BytesIO(r145.content), read_only=True, data_only=True)
+        recs = []
+        try:
+            for sh in wb.sheetnames:
+                rows = list(wb[sh].iter_rows(values_only=True))
+                year_cols: list[tuple[int, int]] = []
+                for hdr in rows[:6]:
+                    for ci, cell in enumerate(hdr):
+                        if isinstance(cell, (int, float)) and 2000 <= int(cell) <= 2035:
+                            year_cols.append((ci, int(cell)))
+                    if year_cols:
+                        break
+                if not year_cols:
+                    continue
+                for row in rows:
+                    lbl = str(row[1] or "").strip().lower() if len(row) > 1 else ""
+                    if "short-term debt" in lbl and "%" not in lbl and "as " not in lbl:
+                        for ci, yr in year_cols:
+                            val = _parse_float(row[ci]) if ci < len(row) else None
+                            if val is not None and val > 1000:
+                                recs.append({"series_id": "RBI_SHORT_TERM_EXT_DEBT_USD_MN", "obs_date": dt.date(yr, 3, 31), "value": val, "base_year": "NA"})
+        finally:
+            wb.close()
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t145_external_debt.xlsx", "raw_bytes": r145.content, "native_freq": "A", "records": recs, "source_url": u})
+
+    if not bundles:
+        raise ValueError("RBI HBSIE parsed zero multi-decade workbooks")
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Extract all core RBI Monthly Bulletin Excel workbooks (4A, 6, 11, 15, 19C, 20, 22, 29, 33, 37, 40) + OBICUS + Policy Rate."""
     session = build_session()
@@ -1170,6 +1345,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
                     logger.warning("RBI Bulletin archive %04d-%02d skipped: %s", yr, mo, exc)
 
         for name, fn in [
+            ("RBI HBSIE Multi-Decade Backfill", lambda: _extract_rbi_hbsie(session)),
             ("RBI OBICUS Capacity Utilisation", lambda: [_extract_rbi_obicus(session)]),
             ("RBI UCCS Consumer Confidence", lambda: _extract_rbi_uccs(session, mode=mode)),
             ("RBI SPF 1Y CPI Forecast", lambda: _extract_rbi_spf(session, mode=mode)),

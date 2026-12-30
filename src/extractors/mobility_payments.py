@@ -21,7 +21,7 @@ import json
 import logging
 import re
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 import openpyxl
 import pandas as pd
@@ -431,6 +431,76 @@ def _extract_dgca_domestic_pax(session: Any, *, mode: str = "daily") -> list[Ext
     return bundles
 
 
+TRAI_SUBS_URL = "https://www.trai.gov.in/release-publication/reports/telecom-subscriptions-reports"
+
+
+def _extract_trai_telecom(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """
+    Extract monthly Wireless & Broadband/Internet Telecom Subscribers (in Millions)
+    from official TRAI Telecom Subscription Press Release PDFs (`PR_No*.pdf`).
+    """
+    resp = fetch_with_retry(TRAI_SUBS_URL, session=session, timeout=25)
+    raw_links = re.findall(r'href=["\']([^"\']*PR_No[^"\']*\.pdf[^"\']*)["\']', resp.text, re.I)
+    pdf_urls = list(dict.fromkeys(urljoin("https://www.trai.gov.in/", u) for u in raw_links))
+    if not pdf_urls:
+        raise ValueError("TRAI Telecom Subscriptions page returned zero PR_No PDF links")
+
+    limit = 18 if mode == "backfill" else 2
+    bundles: list[ExtractorBundle] = []
+    seen_dates: set[dt.date] = set()
+
+    for pdf_url in pdf_urls[:limit]:
+        try:
+            r_pdf = fetch_with_retry(pdf_url, session=session, timeout=25)
+            if r_pdf.content[:4] != b"%PDF":
+                continue
+            with pdfplumber.open(io.BytesIO(r_pdf.content)) as pdf:
+                text = (pdf.pages[0].extract_text() or "") + "\n" + (pdf.pages[1].extract_text() or "" if len(pdf.pages) > 1 else "")
+
+            m_dt = re.search(
+                r"end\s+of\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s*,?\s*(20\d{2})",
+                text,
+                re.I,
+            )
+            if not m_dt:
+                continue
+            d0 = dt.datetime.strptime(f"{m_dt.group(1)} {m_dt.group(2)}", "%B %Y").date()
+            obs_date = dt.date(d0.year, 12, 31) if d0.month == 12 else dt.date(d0.year, d0.month + 1, 1) - dt.timedelta(days=1)
+            if obs_date in seen_dates:
+                continue
+
+            recs: list[ObservationRecord] = []
+            m_tot = re.search(r"Total\s+Telephone\s+Subscribers\s*\(Million\)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)", text, re.I)
+            if m_tot:
+                wl = _parse_float(m_tot.group(1))
+                if wl and wl > 500:
+                    recs.append({"series_id": "TRAI_WIRELESS_SUBS_MN", "obs_date": obs_date, "value": round(wl, 2), "base_year": "NA"})
+            m_bb = re.search(r"Broadband\s+Subscribers[^\n]*?\n?\s*([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)", text, re.I)
+            if m_bb:
+                bb_tot = _parse_float(m_bb.group(3))
+                if bb_tot and bb_tot > 400:
+                    recs.append({"series_id": "TRAI_BROADBAND_SUBS_MN", "obs_date": obs_date, "value": round(bb_tot, 2), "base_year": "NA"})
+
+            if recs:
+                seen_dates.add(obs_date)
+                bundles.append(
+                    {
+                        "filename": f"trai_telecom_subs_{obs_date.isoformat()}.pdf",
+                        "raw_bytes": r_pdf.content,
+                        "native_freq": "M",
+                        "records": recs,
+                        "source_url": pdf_url,
+                    }
+                )
+        except Exception as exc:
+            logger.warning("Skipping TRAI PDF %s: %s", pdf_url, exc)
+
+    if not bundles:
+        raise ValueError("TRAI Telecom Subscription PDFs parsed zero wireless/broadband rows")
+    logger.info("TRAI Telecom Subscriptions (%s) -> %d monthly issues", mode, len(bundles))
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Run RBI PSI (UPI/FASTag/NACH), DGCA Domestic Air Pax, PPAC Retail Auto PDF, MoRTH Vahan, and IPA Ports."""
     session = build_session()
@@ -442,6 +512,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         tasks = [
             ("RBI Payment System Indicators (UPI/FASTag/NACH)", lambda: _extract_rbi_psi(session, mode=mode)),
             ("DGCA Domestic Air Passengers PDF", lambda: _extract_dgca_domestic_pax(session, mode=mode)),
+            ("TRAI Telecom Subscriptions PDF", lambda: _extract_trai_telecom(session, mode=mode)),
             ("PPAC Retail Auto Registrations (ICR PDF)", lambda: _extract_ppac_retail_auto_pdf(session)),
             ("MoRTH Vahan (Playwright)", _extract_vahan_playwright),
             ("IPA Ports", lambda: _extract_ipa_ports(session)),
