@@ -42,6 +42,14 @@ RBI_UCCS_INDEX_URL = (
     "https://www.rbi.org.in/Scripts/BimonthlyPublications.aspx"
     "?head=Urban%20Consumer%20Confidence%20Survey%20-%20Bi-monthly"
 )
+RBI_RCCS_INDEX_URL = (
+    "https://www.rbi.org.in/Scripts/BimonthlyPublications.aspx"
+    "?head=Rural%20Consumer%20Confidence%20Survey%20-%20Bi-monthly"
+)
+RBI_IESH_INDEX_URL = (
+    "https://www.rbi.org.in/Scripts/BimonthlyPublications.aspx"
+    "?head=Inflation%20Expectations%20Survey%20of%20Households%20-%20Bi-monthly"
+)
 RBI_SPF_INDEX_URL = (
     "https://www.rbi.org.in/Scripts/BimonthlyPublications.aspx"
     "?head=Survey%20of%20Professional%20Forecasters%20-%20Bi-monthly"
@@ -981,7 +989,7 @@ def _extract_rbi_uccs(session: Any, *, mode: str = "daily") -> list[ExtractorBun
     if not pub_ids:
         raise ValueError("RBI UCCS index page returned zero PublicationsView links")
 
-    target_ids = pub_ids[:6] if mode == "backfill" else pub_ids[:1]
+    target_ids = pub_ids[:18] if mode == "backfill" else pub_ids[:1]
     bundles: list[ExtractorBundle] = []
     for pid in target_ids:
         pub_url = f"https://www.rbi.org.in/Scripts/PublicationsView.aspx?id={pid}"
@@ -1050,7 +1058,7 @@ def _extract_rbi_spf(session: Any, *, mode: str = "daily") -> list[ExtractorBund
     if not pub_ids:
         raise ValueError("RBI SPF index page returned zero PublicationsView links")
 
-    target_ids = pub_ids[:6] if mode == "backfill" else pub_ids[:1]
+    target_ids = pub_ids[:18] if mode == "backfill" else pub_ids[:1]
     bundles: list[ExtractorBundle] = []
     for pid in target_ids:
         pub_url = f"https://www.rbi.org.in/Scripts/PublicationsView.aspx?id={pid}"
@@ -1082,7 +1090,7 @@ def _extract_rbi_ecb_filings(session: Any, *, mode: str = "daily") -> list[Extra
     if not xls_urls:
         raise ValueError("RBI ECBView.aspx returned zero ECB/FCCB Excel links")
 
-    target_urls = xls_urls[:12] if mode == "backfill" else xls_urls[:1]
+    target_urls = xls_urls[:36] if mode == "backfill" else xls_urls[:1]
     bundles: list[ExtractorBundle] = []
     for xls_url in target_urls:
         try:
@@ -1158,6 +1166,115 @@ def _extract_rbi_ecb_filings(session: Any, *, mode: str = "daily") -> list[Extra
     return bundles
 
 
+def _extract_rbi_iesh(session: Any) -> ExtractorBundle:
+    """
+    2-hop RBI Inflation Expectations Survey of Households (IESH) fetch:
+      Hop 1: BimonthlyPublications.aspx -> latest PublicationsView.aspx?id=...
+      Hop 2: Download IESH*.xlsx -> parse sheet 'T2 Household IE' (2008-2026 history).
+    """
+    idx_resp = fetch_with_retry(RBI_IESH_INDEX_URL, session=session, timeout=25)
+    pub_ids = list(dict.fromkeys(re.findall(r"PublicationsView\.aspx\?id=(\d+)", idx_resp.text, re.I)))
+    if not pub_ids:
+        raise ValueError("RBI IESH index page returned zero PublicationsView links")
+
+    pub_url = f"https://www.rbi.org.in/Scripts/PublicationsView.aspx?id={pub_ids[0]}"
+    pub_resp = fetch_with_retry(pub_url, session=session, timeout=25)
+    xls_links = re.findall(r"https?://[^\s\"'<>]+\.xlsx?", pub_resp.text, re.I)
+    iesh_xls = [u for u in xls_links if "iesh" in u.lower()] or xls_links
+    if not iesh_xls:
+        raise ValueError(f"RBI IESH release ({pub_url}) contains no Excel link")
+
+    xls_url = iesh_xls[0]
+    xls_resp = fetch_with_retry(xls_url, session=session, timeout=35)
+    wb = openpyxl.load_workbook(io.BytesIO(xls_resp.content), read_only=True, data_only=True)
+    records: list[ObservationRecord] = []
+    try:
+        sheet_name = next((s for s in wb.sheetnames if "household ie" in s.lower() or s.lower().startswith("t2 ")), wb.sheetnames[0])
+        ws = wb[sheet_name]
+        for row in ws.iter_rows(values_only=True):
+            if not row or len(row) < 11:
+                continue
+            d_cell = row[2]
+            if not isinstance(d_cell, (dt.datetime, dt.date)):
+                continue
+            d_obj = d_cell.date() if isinstance(d_cell, dt.datetime) else d_cell
+            obs_date = _month_end(d_obj.year, d_obj.month)
+            cur_med = _parse_float(row[4])
+            m3_med = _parse_float(row[7])
+            y1_med = _parse_float(row[10])
+            if cur_med is not None:
+                records.append({"series_id": "RBI_IESH_CURRENT_MEDIAN_PCT", "obs_date": obs_date, "value": round(cur_med, 2), "base_year": "NA"})
+            if m3_med is not None:
+                records.append({"series_id": "RBI_IESH_3M_MEDIAN_PCT", "obs_date": obs_date, "value": round(m3_med, 2), "base_year": "NA"})
+            if y1_med is not None:
+                records.append({"series_id": "RBI_IESH_1Y_MEDIAN_PCT", "obs_date": obs_date, "value": round(y1_med, 2), "base_year": "NA"})
+    finally:
+        wb.close()
+
+    if not records:
+        raise ValueError(f"RBI IESH workbook ({xls_url}) parsed zero median inflation expectations")
+    return {
+        "filename": xls_url.split("/")[-1],
+        "raw_bytes": xls_resp.content,
+        "native_freq": "Bi-M",
+        "records": records,
+        "source_url": xls_url,
+    }
+
+
+def _extract_rbi_rccs(session: Any) -> ExtractorBundle:
+    """
+    2-hop RBI Rural Consumer Confidence Survey (RCCS) fetch:
+      Hop 1: BimonthlyPublications.aspx -> latest PublicationsView.aspx?id=...
+      Hop 2: Download RCCS*.xlsx -> parse sheet 'T9 Indices' (CSI & FEI, 2023-2026).
+    """
+    idx_resp = fetch_with_retry(RBI_RCCS_INDEX_URL, session=session, timeout=25)
+    pub_ids = list(dict.fromkeys(re.findall(r"PublicationsView\.aspx\?id=(\d+)", idx_resp.text, re.I)))
+    if not pub_ids:
+        raise ValueError("RBI RCCS index page returned zero PublicationsView links")
+
+    pub_url = f"https://www.rbi.org.in/Scripts/PublicationsView.aspx?id={pub_ids[0]}"
+    pub_resp = fetch_with_retry(pub_url, session=session, timeout=25)
+    xls_links = re.findall(r"https?://[^\s\"'<>]+\.xlsx?", pub_resp.text, re.I)
+    rccs_xls = [u for u in xls_links if "rccs" in u.lower()] or xls_links
+    if not rccs_xls:
+        raise ValueError(f"RBI RCCS release ({pub_url}) contains no Excel link")
+
+    xls_url = rccs_xls[0]
+    xls_resp = fetch_with_retry(xls_url, session=session, timeout=35)
+    wb = openpyxl.load_workbook(io.BytesIO(xls_resp.content), read_only=True, data_only=True)
+    records: list[ObservationRecord] = []
+    try:
+        sheet_name = next((s for s in wb.sheetnames if "indices" in s.lower() or s.lower().startswith("t9")), wb.sheetnames[0])
+        ws = wb[sheet_name]
+        for row in ws.iter_rows(values_only=True):
+            if not row or len(row) < 4:
+                continue
+            d_cell = row[1]
+            if not isinstance(d_cell, (dt.datetime, dt.date)):
+                continue
+            d_obj = d_cell.date() if isinstance(d_cell, dt.datetime) else d_cell
+            obs_date = _month_end(d_obj.year, d_obj.month)
+            csi = _parse_float(row[2])
+            fei = _parse_float(row[3])
+            if csi is not None:
+                records.append({"series_id": "RBI_RCCS_CSI", "obs_date": obs_date, "value": round(csi, 2), "base_year": "NA"})
+            if fei is not None:
+                records.append({"series_id": "RBI_RCCS_FEI", "obs_date": obs_date, "value": round(fei, 2), "base_year": "NA"})
+    finally:
+        wb.close()
+
+    if not records:
+        raise ValueError(f"RBI RCCS workbook ({xls_url}) parsed zero CSI/FEI observations")
+    return {
+        "filename": xls_url.split("/")[-1],
+        "raw_bytes": xls_resp.content,
+        "native_freq": "Bi-M",
+        "records": records,
+        "source_url": xls_url,
+    }
+
+
 RBI_HBSIE_URL = "https://www.rbi.org.in/Scripts/AnnualPublications.aspx?head=Handbook%20of%20Statistics%20on%20Indian%20Economy"
 
 
@@ -1228,6 +1345,198 @@ def _extract_rbi_hbsie(session: Any) -> list[ExtractorBundle]:
                 recs.append({"series_id": "RBI_M3_MONEY_SUPPLY", "obs_date": obs_d, "value": round(cwp + oth + dd + td, 2), "base_year": "NA"})
         if recs:
             bundles.append({"filename": "rbi_hbsie_t36_money_stock.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    # T41: Scheduled Commercial Banks - Select Aggregates (2000-2026)
+    if 41 in table_urls:
+        u41 = table_urls[41]
+        r41 = fetch_with_retry(u41, session=session, timeout=30)
+        wb41 = openpyxl.load_workbook(io.BytesIO(r41.content), read_only=True, data_only=True)
+        recs = []
+        try:
+            agg_dep_by_fy: dict[dt.date, float] = {}
+            credit_by_fy: dict[dt.date, float] = {}
+            if len(wb41.sheetnames) >= 1:
+                for row in wb41[wb41.sheetnames[0]].iter_rows(values_only=True):
+                    if not row or len(row) < 5:
+                        continue
+                    obs_d = _fy_end_date(row[1])
+                    if not obs_d:
+                        continue
+                    dd = _parse_float(row[2])
+                    td = _parse_float(row[3])
+                    agg_dep = _parse_float(row[4])
+                    if dd is not None and dd > 0:
+                        recs.append({"series_id": "RBI_DEMAND_DEPOSITS_CR", "obs_date": obs_d, "value": dd, "base_year": "NA"})
+                    if td is not None and td > 0:
+                        recs.append({"series_id": "RBI_TIME_DEPOSITS_CR", "obs_date": obs_d, "value": td, "base_year": "NA"})
+                    if agg_dep is not None and agg_dep > 0:
+                        agg_dep_by_fy[obs_d] = agg_dep
+            if len(wb41.sheetnames) >= 2:
+                for row in wb41[wb41.sheetnames[1]].iter_rows(values_only=True):
+                    if not row or len(row) < 8:
+                        continue
+                    s_fy = str(row[1] or "").strip()
+                    m_fy = re.match(r"^(19\d{2}|20\d{2})\s*[-–]\s*(\d{2})", s_fy)
+                    if not m_fy:
+                        continue
+                    end_yr = int(m_fy.group(1)) + 1
+                    if end_yr < 1999:
+                        continue
+                    obs_d = dt.date(end_yr, 3, 31)
+                    bc = _parse_float(row[7])
+                    if bc is not None and bc > 0:
+                        credit_by_fy[obs_d] = bc
+            for obs_d, bc in sorted(credit_by_fy.items()):
+                if obs_d.year < 2000:
+                    continue
+                recs.append({"series_id": "RBI_TOTAL_BANK_CREDIT_CR", "obs_date": obs_d, "value": bc, "base_year": "NA"})
+                agg_dep = agg_dep_by_fy.get(obs_d)
+                if agg_dep and agg_dep > 0:
+                    recs.append(
+                        {
+                            "series_id": "RBI_SCB_CD_RATIO",
+                            "obs_date": obs_d,
+                            "value": round((bc / agg_dep) * 100.0, 2),
+                            "base_year": "NA",
+                        }
+                    )
+                prev_bc = credit_by_fy.get(dt.date(obs_d.year - 1, 3, 31))
+                if prev_bc and prev_bc > 0:
+                    recs.append(
+                        {
+                            "series_id": "RBI_TOTAL_BANK_CREDIT_YOY",
+                            "obs_date": obs_d,
+                            "value": round(((bc / prev_bc) - 1.0) * 100.0, 2),
+                            "base_year": "NA",
+                        }
+                    )
+        finally:
+            wb41.close()
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t41_scb_aggregates.xlsx", "raw_bytes": r41.content, "native_freq": "A", "records": recs, "source_url": u41})
+
+    # T111: India's Foreign Trade - US Dollar (2000-2026)
+    if 111 in table_urls:
+        u, raw, rows = _load_rows(111)
+        recs = []
+        for row in rows:
+            obs_d = _fy_end_date(row[1] if len(row) > 1 else None)
+            if not obs_d or len(row) < 11:
+                continue
+            exp_tot = _parse_float(row[4])
+            imp_tot = _parse_float(row[7])
+            bal_tot = _parse_float(row[10])
+            if exp_tot is not None:
+                recs.append({"series_id": "RBI_HBSIE_EXPORTS_USD_MN", "obs_date": obs_d, "value": round(exp_tot, 2), "base_year": "NA"})
+            if imp_tot is not None:
+                recs.append({"series_id": "RBI_HBSIE_IMPORTS_USD_MN", "obs_date": obs_d, "value": round(imp_tot, 2), "base_year": "NA"})
+            if bal_tot is not None:
+                recs.append({"series_id": "RBI_HBSIE_TRADE_BAL_USD_MN", "obs_date": obs_d, "value": round(bal_tot, 2), "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t111_foreign_trade.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    # T130: Invisibles by Category - US Dollar (Annual Services Exports & Net, pre-2021 backfill so T40 quarterly stays clean)
+    if 130 in table_urls:
+        u, raw, rows = _load_rows(130)
+        recs = []
+        fy_cols: list[tuple[int, dt.date]] = []
+        in_non_factor_services = False
+        for row in rows:
+            lbl = str(row[1] or "").strip() if len(row) > 1 else ""
+            lbl_low = lbl.lower()
+            if "item/" in lbl_low and "year" in lbl_low:
+                fy_cols = []
+                for ci, cell in enumerate(row):
+                    d_fy = _fy_end_date(cell)
+                    if d_fy:
+                        fy_cols.append((ci, d_fy))
+                in_non_factor_services = False
+                continue
+            if not fy_cols:
+                continue
+            if lbl_low.startswith("i. non-factor services"):
+                in_non_factor_services = True
+                for ci, d_fy in fy_cols:
+                    if d_fy >= dt.date(2021, 1, 1):
+                        continue
+                    v = _parse_float(row[ci]) if ci < len(row) else None
+                    if v is not None:
+                        recs.append({"series_id": "RBI_SERVICES_NET_USD_MN", "obs_date": d_fy, "value": round(v, 2), "base_year": "NA"})
+            elif in_non_factor_services and lbl_low == "receipts":
+                for ci, d_fy in fy_cols:
+                    if d_fy >= dt.date(2021, 1, 1):
+                        continue
+                    v = _parse_float(row[ci]) if ci < len(row) else None
+                    if v is not None:
+                        recs.append({"series_id": "RBI_SERVICES_EXPORTS_USD_MN", "obs_date": d_fy, "value": round(v, 2), "base_year": "NA"})
+                in_non_factor_services = False
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t130_invisibles.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    # T190: India's International Trade in Services (Monthly Apr 2019 - May 2026)
+    if 190 in table_urls:
+        u, raw, rows = _load_rows(190)
+        recs = []
+        for row in rows:
+            if not row or len(row) < 5:
+                continue
+            lbl = str(row[1] or "").strip()
+            m_my = re.match(r"^([A-Za-z]+)\s*[-–]\s*(20\d{2})$", lbl)
+            if not m_my:
+                continue
+            try:
+                d_mo = dt.datetime.strptime(f"{m_my.group(1)[:3]} {m_my.group(2)}", "%b %Y").date()
+                obs_d = _month_end(d_mo.year, d_mo.month)
+            except ValueError:
+                continue
+            exp_v = _parse_float(row[2])
+            net_v = _parse_float(row[4])
+            if exp_v is not None:
+                recs.append({"series_id": "RBI_SERVICES_EXPORTS_MONTHLY_USD_MN", "obs_date": obs_d, "value": round(exp_v, 2), "base_year": "NA"})
+            if net_v is not None:
+                recs.append({"series_id": "RBI_SERVICES_NET_MONTHLY_USD_MN", "obs_date": obs_d, "value": round(net_v, 2), "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t190_trade_in_services.xlsx", "raw_bytes": raw, "native_freq": "M", "records": recs, "source_url": u})
+
+    # T197: Quarterly BPM6 BoP - Other Business Services Exports (Non-Software Services, US$ Mn)
+    if 197 in table_urls:
+        u197 = table_urls[197]
+        r197 = fetch_with_retry(u197, session=session, timeout=30)
+        wb197 = openpyxl.load_workbook(io.BytesIO(r197.content), read_only=True, data_only=True)
+        recs = []
+        q_end_map = {
+            "april-june": (6, 30),
+            "july-september": (9, 30),
+            "october-december": (12, 31),
+            "january-march": (3, 31),
+        }
+        try:
+            for sh in wb197.sheetnames:
+                sh_rows = list(wb197[sh].iter_rows(values_only=True))
+                q_cols: list[tuple[int, dt.date]] = []
+                for hdr in sh_rows[:5]:
+                    for ci, cell in enumerate(hdr):
+                        s_c = re.sub(r"\s+", " ", str(cell or "")).strip().lower()
+                        for q_key, (q_mo, q_day) in q_end_map.items():
+                            m_q = re.match(rf"^{q_key}\s+(20\d{{2}})$", s_c)
+                            if m_q:
+                                q_cols.append((ci, dt.date(int(m_q.group(1)), q_mo, q_day)))
+                    if q_cols:
+                        break
+                if not q_cols:
+                    continue
+                for row in sh_rows:
+                    lbl = str(row[1] or "").strip().lower() if len(row) > 1 else ""
+                    if "other business services" in lbl:
+                        for ci, q_d in q_cols:
+                            val = _parse_float(row[ci]) if ci < len(row) else None
+                            if val is not None:
+                                recs.append({"series_id": "RBI_OTHER_BUS_SERVICES_USD_MN", "obs_date": q_d, "value": round(val, 2), "base_year": "NA"})
+                        break
+        finally:
+            wb197.close()
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t197_other_bus_services.xlsx", "raw_bytes": r197.content, "native_freq": "Q", "records": recs, "source_url": u197})
 
     # T50: SCB Gross NPA % (2014-2025)
     if 50 in table_urls:
@@ -1453,6 +1762,8 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
             ("RBI HBSIE Multi-Decade Backfill", lambda: _extract_rbi_hbsie(session)),
             ("RBI OBICUS Capacity Utilisation", lambda: [_extract_rbi_obicus(session)]),
             ("RBI UCCS Consumer Confidence", lambda: _extract_rbi_uccs(session, mode=mode)),
+            ("RBI RCCS Rural Consumer Confidence", lambda: [_extract_rbi_rccs(session)]),
+            ("RBI IESH Household Inflation Expectations", lambda: [_extract_rbi_iesh(session)]),
             ("RBI SPF 1Y CPI Forecast", lambda: _extract_rbi_spf(session, mode=mode)),
             ("RBI Monthly ECB/FCCB Filings", lambda: _extract_rbi_ecb_filings(session, mode=mode)),
             ("RBI Policy Rate History (OECD/FRED)", lambda: [_extract_india_policy_rate_history()]),

@@ -77,6 +77,7 @@ def test_broken_url_logs_failed_loudly_and_exits_1(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(ep, "GRID_INDIA_PSP_URLS", ("https://127.0.0.1:1/broken-psp",))
     monkeypatch.setattr(ep, "PPAC_CONS_URL", "https://127.0.0.1:1/broken-ppac")
     monkeypatch.setattr(ep, "PRAAPTI_API_URL", "https://127.0.0.1:1/broken-praapti")
+    monkeypatch.setattr(ep, "NPP_REPORTS_URL", "https://127.0.0.1:1/broken-npp")
 
     # Speed up retry backoff inside the unit test
     import src.extractors.base as base_mod

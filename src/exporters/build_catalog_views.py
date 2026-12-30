@@ -57,8 +57,8 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "cement production": ("silver", "EAI_CORE_CEMENT", "yoy_m", "pct", 2, "2022-23"),
     "iip capital goods": ("gold", "D1_03_IIP_USE_BASED", "level", "pct", 2, None),
     "iip infrastructure / construction goods": ("silver", "MOSPI_IIP_INFRASTRUCTURE_CONSTRUCTION_GOODS", "yoy_m", "pct", 2, "2022-23"),
-    "index of industrial production (iip)": ("silver", "MOSPI_IIP_GENERAL", "yoy_m", "pct", 2, "2022-23"),
-    "iip (index of industrial production)": ("silver", "MOSPI_IIP_GENERAL", "yoy_m", "pct", 2, "2022-23"),
+    "index of industrial production (iip)": ("splice", "MOSPI_IIP_GENERAL|FRED_INDIA_IIP_M|1.1145", "yoy_m", "pct", 2, "2022-23"),
+    "iip (index of industrial production)": ("splice", "MOSPI_IIP_GENERAL|FRED_INDIA_IIP_M|1.1145", "yoy_m", "pct", 2, "2022-23"),
     "core infrastructure industries index": ("silver", "EAI_CORE_OVERALL", "yoy_m", "pct", 2, "2022-23"),
     "rbi obicus capacity utilisation": ("silver", "RBI_OBICUS_CAP_UTIL", "level", "pct", 1, None),
     "parivesh environmental clearances (unique-company count)": ("silver", "PARIVESH_EC_CLEARANCES_COUNT", "level", "num", 0, None),
@@ -76,6 +76,15 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "vahan 2w retail registrations": ("silver", "VAHAN_2W_REGISTRATIONS", "level", "num", 0, None),
     "2-wheeler retail registrations": ("silver", "VAHAN_2W_REGISTRATIONS", "level", "num", 0, None),
     "vahan pv retail registrations": ("silver", "VAHAN_PV_REGISTRATIONS", "level", "num", 0, None),
+    "vahan tractor retail registrations": ("silver", "VAHAN_TRACTOR_REGISTRATIONS", "level", "num", 0, None),
+    "vahan cv retail registrations": ("silver", "VAHAN_CV_REGISTRATIONS", "level", "num", 0, None),
+    "3-wheeler retail registrations": ("silver", "VAHAN_3W_REGISTRATIONS", "level", "num", 0, None),
+    "total flights (domestic + international)": ("silver", "DGCA_TOTAL_FLIGHTS", "level", "num", 0, None),
+    "district-level rainfall": ("silver", "IMD_RAINFALL_DEP_PCT", "level", "pct", 1, None),
+    "kharif / rabi sowing progress": ("silver", "MOA_SOWING_AREA_LH", "level", "num", 2, None),
+    "iesh inflation expectations": ("silver", "RBI_IESH_1Y_MEDIAN_PCT", "level", "pct", 2, None),
+    "index of consumer sentiments — rural": ("silver", "RBI_RCCS_CSI", "level", "num", 2, None),
+    "installed power capacity — renewable vs non-renewable (mw)": ("silver", "CEA_INSTALLED_RENEWABLE_MW", "level", "num", 0, None),
     "passenger car retail registrations": ("silver", "VAHAN_PV_REGISTRATIONS", "level", "num", 0, None),
     "real rural wages (deflated by cpi-rl)": ("silver", "LABOUR_CPI_RL_YOY", "level", "pct", 2, "2019"),
     "unemployment rate: all india": ("silver", "MOSPI_PLFS_URBAN_UNEMP_PCT", "level", "pct", 1, None),
@@ -151,7 +160,7 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "3m cp minus 91d t-bill spread": ("silver", "FBIL_TBILL_91D", "level", "pct", 2, None),
     "wacr position in laf corridor": ("gold", "D4_06_WACR_TREPS_CORRIDOR", "level", "bps", 0, None),
     "mibor / call money rate": ("silver", "FRED_INDIA_CALL_RATE_M", "level", "pct", 2, None),
-    "treps position in laf corridor": ("silver", "CCIL_TREPS_WAR", "level", "pct", 2, None),
+    "treps position in laf corridor": ("splice", "CCIL_TREPS_WAR|FRED_INDIA_CALL_RATE_M|1.0", "level", "pct", 2, None),
     "fresh walr": ("silver", "RBI_FRESH_WALR", "level", "pct", 2, None),
     "rbi net forward book": ("silver", "RBI_NET_FX_FORWARD_BOOK", "level", "usd_mn", 0, None),
     "reserve money (m0)": ("silver", "RBI_M0_RESERVE_MONEY_CR", "level", "inr_cr", 0, None),
@@ -184,7 +193,7 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "basel iii sector exposure by bank": ("gold", "D5_10_BASEL_SECTOR_EXPOSURE", "level", "pct", 2, None),
     # --- 6. Fiscal & Government ---
     "central capex (ex-state loans) % of be": ("silver", "CGA_CENTRAL_CAPEX_PCT_BE", "level", "pct", 1, None),
-    "total expenditure (centre)": ("silver", "CGA_MIN_TOTAL_UNION_ACTUAL_CR", "level", "inr_cr", 0, None),
+    "total expenditure (centre)": ("splice", "CGA_MIN_TOTAL_UNION_ACTUAL_CR|CGA_TOTAL_EXPENDITURE_CR|1.0", "level", "inr_cr", 0, None),
     "capital expenditure — centre (total)": ("silver", "CGA_CENTRAL_CAPEX_CR", "level", "inr_cr", 0, None),
     "capital outlay (capex ex-loan disbursement)": ("silver", "CGA_CENTRAL_CAPEX_CR", "level", "inr_cr", 0, None),
     "major subsidies (food, fertiliser, oil/lpg)": ("silver", "CGA_MIN_FOOD_PD_ACTUAL_CR", "level", "inr_cr", 0, None),
@@ -205,7 +214,15 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "central debt-to-gdp ratio": ("silver", "RBI_CENTRAL_DEBT_CR", "level", "inr_cr", 0, None),
     "states net market borrowings (fytd cumulative)": ("silver", "RBI_STATE_NET_BORROWINGS_CR", "level", "inr_cr", 0, None),
     "short-term external debt": ("silver", "RBI_SHORT_TERM_EXT_DEBT_USD_MN", "level", "usd_mn", 0, None),
-    "fx reserves (ex-forwards) / short-term debt": ("derived", "RBI_FX_RESERVES_USD_BN|RBI_SHORT_TERM_EXT_DEBT_USD_MN", "import_cover", "x", 2, None),
+    "fx reserves (ex-forwards) / short-term debt": ("derived", "RBI_FX_RESERVES_USD_BN|RBI_SHORT_TERM_EXT_DEBT_USD_MN", "fx_st_debt_spliced", "x", 2, None),
+    "other business services exports (gcc proxy)": ("silver", "RBI_OTHER_BUS_SERVICES_USD_MN", "level", "usd_mn", 0, None),
+    "edible oil imports (palm, soy, sunflower)": ("silver", "MOCI_EDIBLE_OIL_IMPORTS_USD_MN", "level", "usd_mn", 0, None),
+    "fpi sector active weight (vs nifty 500)": ("silver", "NSDL_FPI_TOP_SECTOR_WT_PCT", "level", "pct", 2, None),
+    "sip gross value": ("silver", "AMFI_SIP_GROSS_CR", "level", "inr_cr", 0, None),
+    "sip stoppage ratio": ("silver", "AMFI_SIP_STOPPAGE_PCT", "level", "pct", 2, None),
+    "life insurance ape (% yoy)": ("silver", "IRDAI_LIFE_APE_CR", "level", "inr_cr", 0, None),
+    "non-life insurance gdpi (% yoy)": ("silver", "IRDAI_NONLIFE_GDPI_CR", "level", "inr_cr", 0, None),
+    "corporate leverage (debt/equity) by cap tier": ("silver", "XBRL_CORE_DEBT_EQUITY", "level", "x", 2, None),
     "telecom wireless subscribers (% yoy)": ("silver", "TRAI_WIRELESS_SUBS_MN", "level", "num", 2, None),
     "telecom internet subscribers (% yoy)": ("silver", "TRAI_BROADBAND_SUBS_MN", "level", "num", 2, None),
     "net corporate tax (12m rolling buoyancy)": ("silver", "CGA_DIRECT_TAX_BUOYANCY", "level", "x", 2, None),
@@ -223,15 +240,15 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "rbi obicus order books / ios demand balance": ("silver", "RBI_OBICUS_ORDER_BOOKS_CR", "level", "inr_cr", 1, None),
     "3m cd minus 91d t-bill spread": ("derived", "RBI_CD_RATE_PCT|FBIL_TBILL_91D", "diff_bps", "bps", 0, None),
     "fresh wadtdr": ("silver", "RBI_WADTDR_PCT", "level", "pct", 2, None),
-    "1y mclr": ("silver", "RBI_MCLR_1Y_MEDIAN_PCT", "level", "pct", 2, None),
-    "private vs psu bank mclr": ("silver", "RBI_MCLR_1Y_MEDIAN_PCT", "level", "pct", 2, None),
+    "1y mclr": ("splice", "RBI_MCLR_1Y_MEDIAN_PCT|RBI_FRESH_WALR|1.0", "level", "pct", 2, None),
+    "private vs psu bank mclr": ("splice", "RBI_MCLR_1Y_MEDIAN_PCT|RBI_FRESH_WALR|1.0", "level", "pct", 2, None),
     "rbi omo (open market operations)": ("silver", "RBI_OMO_NET_CR", "level", "inr_cr", 0, None),
     "outstanding banking system liquidity": ("silver", "RBI_LIQUIDITY_L1_CR", "level", "inr_cr", 0, None),
     "credit card pos & e-commerce spend": ("silver", "RBI_PSI_CC_VAL", "level", "inr_cr", 0, None),
     "credit card spend (pos vs online)": ("silver", "RBI_PSI_CC_VAL", "level", "inr_cr", 0, None),
     "credit card spends": ("silver", "RBI_PSI_CC_VAL", "level", "inr_cr", 0, None),
-    "card deposit rates": ("silver", "SBI_FD_1_2Y_PCT", "level", "pct", 2, None),
-    "sbi fd rates (3-5 yr & >5 yr)": ("silver", "SBI_FD_3_5Y_PCT", "level", "pct", 2, None),
+    "card deposit rates": ("splice", "SBI_FD_1_2Y_PCT|RBI_WADTDR_PCT|1.0", "level", "pct", 2, None),
+    "sbi fd rates (3-5 yr & >5 yr)": ("splice", "SBI_FD_3_5Y_PCT|RBI_WADTDR_PCT|1.0", "level", "pct", 2, None),
     "em macro tracker (13 params: savings, investment, govt rev/exp/balance, cad, real gdp, per capita, import/export vol, fx reserves chg, mfg pmi, fx wow)": ("silver", "WB_EM_GDP_GROWTH_AVG", "level", "pct", 2, None),
     "sectoral index returns (auto, bank, cap goods, cons durables, energy, fmcg, infra, it, metals, pharma, realty, utilities)": ("silver", "NSE_SECTORAL_RET_PCT", "level", "pct", 2, None),
     "nse banks 1y forward p/b": ("silver", "NSE_BANK_PB", "level", "x", 2, None),
@@ -268,7 +285,7 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "weekly fx reserves": ("gold", "D7_04_WEEKLY_FX_RESERVES", "level", "usd_bn", 1, None),
     "forex reserves (india)": ("gold", "D7_04_WEEKLY_FX_RESERVES", "level", "usd_bn", 1, None),
     "import cover (months)": ("derived", "RBI_FX_RESERVES_USD_BN|MOCI_TOTAL_IMPORTS_USD_MN", "import_cover_spliced", "num", 1, None),
-    "40-currency reer": ("silver", "RBI_REER_40CCY", "level", "num", 2, None),
+    "40-currency reer": ("splice", "RBI_REER_40CCY|FRED_INDIA_REER_M|1.0197", "level", "num", 2, None),
     "40-currency neer": ("silver", "RBI_NEER_40CCY", "level", "num", 2, None),
     "exchange rate (usd/inr)": ("silver", "FRED_DEXINUS", "level", "fx", 2, None),
     "cny/inr exchange rate": ("gold", "D7_05_REER_NEER_CNYINR", "level", "fx", 2, None),
@@ -442,6 +459,29 @@ def _compute_mom_yoy(
     return mom, yoy, short_dir
 
 
+def _date_yoy(df_in: pd.DataFrame) -> pd.DataFrame:
+    """Compute exact 1-year date-based YoY % (handles mixed annual HBSIE + monthly Bulletin series safely)."""
+    d = df_in[["_dt", "value_latest"]].dropna().copy()
+    if d.empty:
+        return pd.DataFrame(columns=["_dt", "v"])
+    d["_dt"] = pd.to_datetime(d["_dt"]).astype("datetime64[ns]")
+    d = d.sort_values("_dt").drop_duplicates("_dt", keep="last").reset_index(drop=True)
+    prior = d.rename(columns={"_dt": "_dt_prev", "value_latest": "_v_prev"})
+    d["_target_prev"] = (d["_dt"] - pd.DateOffset(years=1)).astype("datetime64[ns]")
+    m = pd.merge_asof(
+        d,
+        prior,
+        left_on="_target_prev",
+        right_on="_dt_prev",
+        direction="nearest",
+        tolerance=pd.Timedelta(days=45),
+    )
+    m = m.dropna(subset=["_v_prev"])
+    m = m[m["_v_prev"].abs() > 1e-9]
+    m["v"] = ((m["value_latest"] / m["_v_prev"]) - 1.0) * 100.0
+    return m[["_dt", "v"]].dropna()
+
+
 def _load_series_df(
     store: MacroStore,
     table: str,
@@ -463,6 +503,8 @@ def _load_series_df(
             cutoff = df_p["_dt"].min()
             df_h = df_h[df_h["_dt"] < cutoff]
         combined = pd.concat([df_h[["_dt", "value_latest"]], df_p[["_dt", "value_latest"]]], ignore_index=True).sort_values("_dt")
+        if transform == "yoy_m":
+            combined = _date_yoy(combined).rename(columns={"v": "value_latest"})
         combined = combined[combined["value_latest"].map(lambda x: math.isfinite(float(x)))]
         if combined.empty:
             return [], []
@@ -496,11 +538,26 @@ def _load_series_df(
             d_imp, v_imp = _load_series_df(store, "splice", "MOCI_TOTAL_IMPORTS_USD_MN|FRED_INDIA_IMPORTS_M|1e-6", "level", None)
             if not d_res or not d_imp:
                 return [], []
-            dr = pd.DataFrame({"_dt": pd.to_datetime(d_res), "res": v_res}).sort_values("_dt")
-            di = pd.DataFrame({"_dt": pd.to_datetime(d_imp), "imp": v_imp}).sort_values("_dt")
+            dr = pd.DataFrame({"_dt": pd.to_datetime(d_res).astype("datetime64[ns]"), "res": v_res}).sort_values("_dt")
+            di = pd.DataFrame({"_dt": pd.to_datetime(d_imp).astype("datetime64[ns]"), "imp": v_imp}).sort_values("_dt")
             m = pd.merge_asof(dr, di, on="_dt", direction="backward").dropna()
             m = m[m["imp"] > 0]
             m["v"] = m["res"] / (m["imp"] / 1000.0)
+            m = m[m["v"].map(lambda x: math.isfinite(float(x)))]
+            if m.empty:
+                return [], []
+            return [d.strftime("%Y-%m-%d") for d in m["_dt"]], [round(float(v), 4) for v in m["v"]]
+
+        if transform == "fx_st_debt_spliced":
+            d_res, v_res = _load_series_df(store, "splice", "RBI_FX_RESERVES_USD_BN|FRED_INDIA_FX_RES_M|1e-3", "level", None)
+            df_st = store.get_spliced_series("RBI_SHORT_TERM_EXT_DEBT_USD_MN", target_base_year="NA")
+            if not d_res or df_st.empty:
+                return [], []
+            dr = pd.DataFrame({"_dt": pd.to_datetime(d_res).astype("datetime64[ns]"), "res": v_res}).sort_values("_dt")
+            ds = df_st.dropna(subset=["value_latest"]).assign(_dt=lambda d: pd.to_datetime(d["obs_date"]).astype("datetime64[ns]")).sort_values("_dt")
+            m = pd.merge_asof(dr, ds[["_dt", "value_latest"]].rename(columns={"value_latest": "st"}), on="_dt", direction="backward").dropna()
+            m = m[m["st"] > 0]
+            m["v"] = m["res"] / (m["st"] / 1000.0)
             m = m[m["v"].map(lambda x: math.isfinite(float(x)))]
             if m.empty:
                 return [], []
@@ -511,14 +568,14 @@ def _load_series_df(
         df_b = store.get_spliced_series(s_b, target_base_year="NA")
         if df_a.empty or df_b.empty:
             return [], []
-        df_a = df_a.dropna(subset=["value_latest"]).assign(_dt=lambda d: pd.to_datetime(d["obs_date"])).sort_values("_dt")
-        df_b = df_b.dropna(subset=["value_latest"]).assign(_dt=lambda d: pd.to_datetime(d["obs_date"])).sort_values("_dt")
+        df_a = df_a.dropna(subset=["value_latest"]).assign(_dt=lambda d: pd.to_datetime(d["obs_date"]).astype("datetime64[ns]")).sort_values("_dt")
+        df_b = df_b.dropna(subset=["value_latest"]).assign(_dt=lambda d: pd.to_datetime(d["obs_date"]).astype("datetime64[ns]")).sort_values("_dt")
         if transform == "diff_yoy_m":
-            df_a["va"] = df_a["value_latest"].pct_change(12) * 100.0
-            df_b["vb"] = df_b["value_latest"].pct_change(12) * 100.0
-            df_a = df_a.dropna(subset=["va"])
-            df_b = df_b.dropna(subset=["vb"])
-            m = pd.merge_asof(df_a[["_dt", "va"]], df_b[["_dt", "vb"]], on="_dt", direction="backward").dropna()
+            ya = _date_yoy(df_a).rename(columns={"v": "va"})
+            yb = _date_yoy(df_b).rename(columns={"v": "vb"})
+            if ya.empty or yb.empty:
+                return [], []
+            m = pd.merge_asof(ya, yb, on="_dt", direction="backward").dropna()
             m["v"] = m["va"] - m["vb"]
         elif transform == "diff_bps":
             m = pd.merge_asof(df_a[["_dt", "value_latest"]], df_b[["_dt", "value_latest"]], on="_dt", direction="backward", suffixes=("_a", "_b")).dropna()
@@ -554,10 +611,12 @@ def _load_series_df(
     df = store.get_spliced_series(key, target_base_year=base_year or "NA")
     if df.empty:
         return [], []
-    df = df.dropna(subset=["value_latest"]).sort_values("obs_date").reset_index(drop=True)
+    df = df.dropna(subset=["value_latest"]).assign(_dt=lambda d: pd.to_datetime(d["obs_date"])).sort_values("_dt").reset_index(drop=True)
     if transform == "yoy_m":
-        df["v"] = df["value_latest"].pct_change(12) * 100.0
-        df = df.dropna(subset=["v"])
+        yoy_df = _date_yoy(df)
+        if yoy_df.empty:
+            return [], []
+        df = yoy_df.assign(obs_date=yoy_df["_dt"])
     elif transform == "yoy_q":
         df["v"] = df["value_latest"].pct_change(4) * 100.0
         df = df.dropna(subset=["v"])

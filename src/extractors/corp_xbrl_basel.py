@@ -85,6 +85,16 @@ XBRL_TAG_MAP: dict[str, tuple[str, ...]] = {
     "cwip": (
         "CapitalWorkInProgress",
     ),
+    "borrowings_current": (
+        "BorrowingsCurrent",
+    ),
+    "borrowings_noncurrent": (
+        "BorrowingsNoncurrent",
+    ),
+    "equity": (
+        "Equity",
+        "EquityAttributableToOwnersOfParent",
+    ),
     "gnpa_pct": (
         "PercentageOfGrossNpa",
         "GrossNonPerformingAssetsPercentage",
@@ -327,6 +337,8 @@ def extract(
                         "core_pat": 0.0,
                         "core_ebitda": 0.0,
                         "core_int": 0.0,
+                        "core_debt": 0.0,
+                        "core_equity": 0.0,
                         "count": 0.0,
                         "gnpa_sum": 0.0,
                         "gnpa_n": 0.0,
@@ -351,6 +363,13 @@ def extract(
                     bucket["core_pat"] += metrics.get("pat", 0.0)
                     bucket["core_ebitda"] += metrics.get("ebitda_proxy", 0.0)
                     bucket["core_int"] += abs(metrics.get("interest", 0.0))
+                    eq_val = metrics.get("equity", 0.0)
+                    if eq_val > 0 and ("borrowings_current" in metrics or "borrowings_noncurrent" in metrics):
+                        debt_val = max(0.0, metrics.get("borrowings_current", 0.0)) + max(
+                            0.0, metrics.get("borrowings_noncurrent", 0.0)
+                        )
+                        bucket["core_debt"] += debt_val
+                        bucket["core_equity"] += eq_val
 
                 time.sleep(0.15)
     finally:
@@ -383,6 +402,15 @@ def extract(
                     "series_id": "XBRL_CORE_ICR",
                     "obs_date": obs_date,
                     "value": round(vals["core_ebitda"] / vals["core_int"], 4),
+                    "base_year": "NA",
+                }
+            )
+        if vals["core_equity"] > 0:
+            records.append(
+                {
+                    "series_id": "XBRL_CORE_DEBT_EQUITY",
+                    "obs_date": obs_date,
+                    "value": round(vals["core_debt"] / vals["core_equity"], 4),
                     "base_year": "NA",
                 }
             )

@@ -36,6 +36,10 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
 
 RBI_BULLETIN_URL = "https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx"
+RBI_HBSIE_URL = (
+    "https://www.rbi.org.in/Scripts/AnnualPublications.aspx"
+    "?head=Handbook%20of%20Statistics%20on%20Indian%20Economy"
+)
 GST_NEWS_API_URL = "https://www.gst.gov.in/fomessage/newsupdates"
 GST_KNOWN_PDFS = (
     "https://tutorial.gst.gov.in/downloads/news/final_monthly_gst_data_for_nov_2026_for_publishing.pdf",
@@ -735,6 +739,110 @@ def _extract_cga_tax_and_borrowings(session: Any, *, mode: str = "daily") -> lis
     return bundles
 
 
+def _hbsie_fy_end_date(fy_cell: Any) -> dt.date | None:
+    s = str(fy_cell or "").strip()
+    m = re.match(r"^(19\d{2}|20\d{2})\s*[-–]\s*(\d{2})", s)
+    if not m:
+        return None
+    end_yr = int(m.group(1)) + 1
+    if end_yr < 2000:
+        return None
+    return dt.date(end_yr, 3, 31)
+
+
+def _extract_rbi_hbsie_central_finances(session: Any) -> list[ExtractorBundle]:
+    """
+    Backfill Central Government Finances (2000-2017 annual FY-end actuals) from RBI HBSIE
+    Tables 86 (Key Deficit Indicators), 87 (Receipts), and 89 (Major Heads of Expenditure).
+    Emits only pre-2017-04 March-31 annual prints so they never collide with monthly FYTD CGA
+    actuals from 2017-04 onward.
+    """
+    cutoff = dt.date(2017, 4, 1)
+    resp = fetch_with_retry(RBI_HBSIE_URL, session=session, timeout=25)
+    table_urls: dict[int, str] = {}
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", resp.text, re.S | re.I):
+        m_x = re.search(r'https?://rbidocs\.rbi\.org\.in/[^\s"\'<>]+\.xlsx?', tr, re.I)
+        if not m_x:
+            continue
+        txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", tr)).strip()
+        m_t = re.search(r"Table\s+(\d+)\s*:", txt, re.I)
+        if m_t:
+            table_urls[int(m_t.group(1))] = m_x.group(0)
+
+    def _load_hbsie_rows(tnum: int) -> tuple[str, bytes, list[tuple[Any, ...]]]:
+        u = table_urls[tnum]
+        r = fetch_with_retry(u, session=session, timeout=30)
+        wb = openpyxl.load_workbook(io.BytesIO(r.content), read_only=True, data_only=True)
+        try:
+            ws = wb[wb.sheetnames[0]]
+            return u, r.content, list(ws.iter_rows(values_only=True))
+        finally:
+            wb.close()
+
+    bundles: list[ExtractorBundle] = []
+
+    # Table 86: Key Deficit Indicators of the Central Government (GFD, Gross Primary Deficit)
+    if 86 in table_urls:
+        u, raw, rows = _load_hbsie_rows(86)
+        recs: list[ObservationRecord] = []
+        for row in rows:
+            obs_d = _hbsie_fy_end_date(row[1] if len(row) > 1 else None)
+            if not obs_d or obs_d >= cutoff or len(row) < 5:
+                continue
+            gfd = _parse_float(row[2])
+            gpd = _parse_float(row[4])
+            if gfd is not None:
+                recs.append({"series_id": "CGA_FISCAL_DEFICIT_CR", "obs_date": obs_d, "value": round(gfd, 2), "base_year": "NA"})
+            if gpd is not None:
+                recs.append({"series_id": "CGA_PRIMARY_DEFICIT_CR", "obs_date": obs_d, "value": round(gpd, 2), "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t86_central_deficits.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    # Table 87: Central Government Receipts - Major Components (Net Tax Revenue, Revenue Receipts)
+    if 87 in table_urls:
+        u, raw, rows = _load_hbsie_rows(87)
+        recs = []
+        for row in rows:
+            obs_d = _hbsie_fy_end_date(row[1] if len(row) > 1 else None)
+            if not obs_d or obs_d >= cutoff or len(row) < 13:
+                continue
+            net_tax = _parse_float(row[2])
+            rev_rec = _parse_float(row[12])
+            if net_tax is not None:
+                recs.append({"series_id": "CGA_NET_TAX_REVENUE_CR", "obs_date": obs_d, "value": round(net_tax, 2), "base_year": "NA"})
+            if rev_rec is not None:
+                recs.append({"series_id": "CGA_REVENUE_RECEIPTS_CR", "obs_date": obs_d, "value": round(rev_rec, 2), "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t87_central_receipts.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    # Table 89: Major Heads of Expenditure of the Central Government (Revex, Interest, Capex)
+    if 89 in table_urls:
+        u, raw, rows = _load_hbsie_rows(89)
+        recs = []
+        for row in rows:
+            obs_d = _hbsie_fy_end_date(row[1] if len(row) > 1 else None)
+            if not obs_d or obs_d >= cutoff or len(row) < 7:
+                continue
+            revex = _parse_float(row[2])
+            interest = _parse_float(row[4])
+            capex = _parse_float(row[6])
+            if revex is not None:
+                recs.append({"series_id": "CGA_REVENUE_EXPENDITURE_CR", "obs_date": obs_d, "value": round(revex, 2), "base_year": "NA"})
+            if interest is not None:
+                recs.append({"series_id": "CGA_INTEREST_PAYMENTS_CR", "obs_date": obs_d, "value": round(interest, 2), "base_year": "NA"})
+            if capex is not None:
+                recs.append({"series_id": "CGA_CENTRAL_CAPEX_CR", "obs_date": obs_d, "value": round(capex, 2), "base_year": "NA"})
+            if capex is not None and revex and revex > 0:
+                recs.append({"series_id": "CGA_CAPEX_REVEX_RATIO", "obs_date": obs_d, "value": round(capex / revex, 4), "base_year": "NA"})
+        if recs:
+            bundles.append({"filename": "rbi_hbsie_t89_central_expenditure.xlsx", "raw_bytes": raw, "native_freq": "A", "records": recs, "source_url": u})
+
+    if not bundles:
+        raise ValueError("RBI HBSIE Central Government Finances (T86/T87/T89) parsed zero workbooks")
+    logger.info("RBI HBSIE Central Finances (T86/T87/T89) -> %d rows", sum(len(b["records"]) for b in bundles))
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Extract CGA Union Accounts (monthly history + T24 + DTL tax/borrowings), Ministry Budget Utilisation, Combined Govt (T48), and GST PDFs."""
     session = build_session()
@@ -748,6 +856,7 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
             ("CGA Union Accounts History", lambda: _extract_cga_union_accounts_history(session, mode=mode)),
             ("CGA Tax & Borrowings DTL", lambda: _extract_cga_tax_and_borrowings(session, mode=mode)),
             ("CGA Union Accounts T24", lambda: [_extract_cga_union_accounts_t24(session, bulletin_html)]),
+            ("RBI HBSIE Central Finances (2000-2017)", lambda: _extract_rbi_hbsie_central_finances(session)),
             ("CGA Ministry Budget Utilisation", lambda: _extract_cga_ministry_budget_utilisation(session, mode=mode)),
             ("RBI Combined Govt T48", lambda: [_extract_rbi_combined_govt_t48(session, bulletin_html)]),
             ("GST.gov.in Monthly PDFs", lambda: _extract_gst_monthly_pdfs(session, mode=mode)),

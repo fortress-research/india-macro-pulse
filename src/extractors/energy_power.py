@@ -43,6 +43,8 @@ GRID_INDIA_PSP_URLS = ("https://grid-india.in/en/reports/daily-psp-report",)
 PPAC_BASE_URL = "https://ppac.gov.in/"
 PPAC_CONS_URL = "https://ppac.gov.in/consumption/sales-of-petroleum-products"
 PRAAPTI_API_URL = "https://praapti.in/v1/api/home/getInvoiceSummary"
+NPP_REPORTS_URL = "https://npp.gov.in/publishedReports"
+NPP_BASE_URL = "https://npp.gov.in"
 
 
 def _parse_float(val: Any) -> float | None:
@@ -346,8 +348,160 @@ def _extract_praapti(session: Any) -> ExtractorBundle:
     }
 
 
+def _month_end(year: int, month: int) -> dt.date:
+    if month == 12:
+        return dt.date(year, 12, 31)
+    return dt.date(year, month + 1, 1) - dt.timedelta(days=1)
+
+
+def parse_ppac_icr_bitumen_pdf(raw_bytes: bytes) -> list[ObservationRecord]:
+    """
+    Parse PPAC Industry Consumption Review (ICR) PDF for monthly Bitumen consumption (TMT)
+    -> `PPAC_BITUMEN_CONSUMPTION_TMT` (both reporting month and corresponding prior-year month).
+    """
+    chunks: list[str] = []
+    with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+        # Summary is on page 7, dedicated Bitumen section on page 20
+        target_idxs = [i for i in (6, 7, 19, 20) if i < len(pdf.pages)]
+        for i in target_idxs:
+            chunks.append(pdf.pages[i].extract_text() or "")
+    text = re.sub(r"\s+", " ", " ".join(chunks))
+
+    m_bit = re.search(
+        r"Bitumen\s+consumption\s+during\s+"
+        r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})"
+        r"\s+with\s+a\s+volume\s+of\s+([\d,]+(?:\.\d+)?)\s*TMT"
+        r"[\s\S]{0,140}?volume\s+of\s+([\d,]+(?:\.\d+)?)\s*TMT",
+        text,
+        re.I,
+    )
+    if not m_bit:
+        raise ValueError("PPAC ICR PDF did not match Bitumen consumption TMT summary pattern")
+
+    d0 = dt.datetime.strptime(f"{m_bit.group(1)} {m_bit.group(2)}", "%B %Y").date()
+    curr_dt = _month_end(d0.year, d0.month)
+    prev_dt = _month_end(d0.year - 1, d0.month)
+    curr_val = _parse_float(m_bit.group(3))
+    prev_val = _parse_float(m_bit.group(4))
+
+    records: list[ObservationRecord] = []
+    if curr_val is not None:
+        records.append({"series_id": "PPAC_BITUMEN_CONSUMPTION_TMT", "obs_date": curr_dt, "value": curr_val, "base_year": "NA"})
+    if prev_val is not None:
+        records.append({"series_id": "PPAC_BITUMEN_CONSUMPTION_TMT", "obs_date": prev_dt, "value": prev_val, "base_year": "NA"})
+    if not records:
+        raise ValueError("PPAC ICR Bitumen parser yielded zero numeric values")
+    return records
+
+
+def _extract_ppac_bitumen_icr(session: Any) -> ExtractorBundle:
+    """Fetch PPAC Industry Consumption Review (ICR) PDF for Bitumen consumption (TMT)."""
+    resp = fetch_with_retry(PPAC_CONS_URL, session=session, timeout=25)
+    icr_links = re.findall(r'href=["\']([^"\']*ICR_[^"\']+\.pdf)["\']', resp.text, re.I)
+    if not icr_links:
+        raise ValueError("PPAC consumption page did not list an Industry Consumption Review (ICR) PDF")
+    pdf_url = urljoin(PPAC_BASE_URL, icr_links[0])
+    pdf_resp = fetch_with_retry(pdf_url, session=session, timeout=35)
+    if pdf_resp.content[:4] != b"%PDF":
+        raise ValueError(f"PPAC ICR link did not return a valid PDF: {pdf_url}")
+
+    records = parse_ppac_icr_bitumen_pdf(pdf_resp.content)
+    obs_tag = max(r["obs_date"] for r in records if isinstance(r["obs_date"], dt.date)).isoformat()
+    logger.info("PPAC ICR Bitumen (%s) -> %d rows", obs_tag, len(records))
+    return {
+        "filename": f"ppac_icr_bitumen_{obs_tag}.pdf",
+        "raw_bytes": pdf_resp.content,
+        "native_freq": "M",
+        "records": records,
+        "source_url": pdf_url,
+    }
+
+
+def parse_cea_installed_capacity_pdf(raw_bytes: bytes) -> list[ObservationRecord]:
+    """
+    Parse CEA/NPP Monthly Installed Capacity Summary PDF (`capacity1-YYYY-MM.pdf`)
+    for All-India Renewable Capacity (Hydro + RES, MW) and Grand Total Capacity (MW).
+    """
+    with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+        text = "\n".join((pg.extract_text() or "") for pg in pdf.pages[:2])
+
+    m_dt = re.search(r"as\s+on\s+(\d{1,2})/(\d{1,2})/(\d{4})", text, re.I)
+    if not m_dt:
+        raise ValueError("CEA Installed Capacity PDF missing 'as on DD/MM/YYYY' date")
+    obs_date = dt.date(int(m_dt.group(3)), int(m_dt.group(2)), int(m_dt.group(1)))
+
+    # Row: "Total of ALL INDIA <Coal> <Lignite> <Gas> <Diesel> <ThermalTotal> <Hydro> <RES> <Nuclear> <GrandTotal>"
+    m_tot = re.search(r"Total\s+of\s+ALL\s+INDIA\s+([^\n]+)", text, re.I)
+    if not m_tot:
+        raise ValueError("CEA Installed Capacity PDF missing 'Total of ALL INDIA' row")
+
+    nums = [_parse_float(x) for x in re.findall(r"[\d,]+(?:\.\d+)?", m_tot.group(1))]
+    nums = [n for n in nums if n is not None]
+    if len(nums) < 9:
+        raise ValueError(f"CEA Installed Capacity 'Total of ALL INDIA' row had {len(nums)} columns (expected 9)")
+
+    hydro_mw = nums[5]
+    res_mw = nums[6]
+    renewable_mw = round(hydro_mw + res_mw, 2)
+    grand_total_mw = round(nums[8], 2)
+
+    return [
+        {"series_id": "CEA_INSTALLED_RENEWABLE_MW", "obs_date": obs_date, "value": renewable_mw, "base_year": "NA"},
+        {"series_id": "CEA_INSTALLED_TOTAL_MW", "obs_date": obs_date, "value": grand_total_mw, "base_year": "NA"},
+    ]
+
+
+def _extract_cea_installed_capacity(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """
+    Discover latest CEA Monthly Installed Capacity PDF (`capacity1-YYYY-MM.pdf`) from NPP
+    (`https://npp.gov.in/publishedReports`). In backfill mode, also walks back up to 12 months.
+    """
+    resp = fetch_with_retry(NPP_REPORTS_URL, session=session, timeout=25)
+    cap_links = re.findall(r'href=["\']([^"\']*installcap/\d{4}/[A-Z]{3}/capacity1-\d{4}-\d{2}\.pdf)["\']', resp.text, re.I)
+    if not cap_links:
+        raise ValueError("NPP publishedReports page did not list a CEA capacity1-YYYY-MM.pdf link")
+
+    latest_rel = cap_links[0]
+    m_ym = re.search(r"capacity1-(\d{4})-(\d{2})\.pdf", latest_rel, re.I)
+    if not m_ym:
+        raise ValueError(f"Unrecognized CEA capacity1 filename: {latest_rel}")
+
+    yr0, mo0 = int(m_ym.group(1)), int(m_ym.group(2))
+    mon_abbr = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+    months_back = 12 if mode == "backfill" else 1
+
+    bundles: list[ExtractorBundle] = []
+    for step in range(months_back):
+        tot_m = (yr0 * 12 + (mo0 - 1)) - step
+        y, m = divmod(tot_m, 12)
+        m += 1
+        pdf_url = f"{NPP_BASE_URL}/public-reports/cea/monthly/installcap/{y}/{mon_abbr[m - 1]}/capacity1-{y}-{m:02d}.pdf"
+        try:
+            r_pdf = fetch_with_retry(pdf_url, session=session, timeout=30, max_attempts=2)
+            if r_pdf.content[:4] != b"%PDF":
+                continue
+            records = parse_cea_installed_capacity_pdf(r_pdf.content)
+            obs_tag = records[0]["obs_date"].isoformat() if isinstance(records[0]["obs_date"], dt.date) else f"{y}-{m:02d}"
+            bundles.append(
+                {
+                    "filename": f"cea_installed_capacity_{obs_tag}.pdf",
+                    "raw_bytes": r_pdf.content,
+                    "native_freq": "M",
+                    "records": records,
+                    "source_url": pdf_url,
+                }
+            )
+        except Exception as exc:
+            logger.warning("Skipping CEA Installed Capacity PDF %s: %s", pdf_url, exc)
+
+    if not bundles:
+        raise ValueError("CEA/NPP Installed Capacity PDFs yielded zero valid observations")
+    logger.info("CEA Installed Capacity (%s) -> %d monthly issue(s)", mode, len(bundles))
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Execute Grid-India PSP PDF, PPAC Petroleum PDF, and PRAAPTI DISCOM JSON extractors."""
+    """Execute Grid-India PSP PDF, PPAC Petroleum/Bitumen PDFs, CEA Installed Capacity PDF, and PRAAPTI DISCOM JSON extractors."""
     session = build_session()
     session.verify = False
     bundles: list[ExtractorBundle] = []
@@ -355,12 +509,14 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
 
     try:
         for name, fn in (
-            ("Grid-India PSP PDF", lambda: _extract_grid_india(session)),
-            ("PPAC Petroleum", lambda: _extract_ppac(session)),
-            ("PRAAPTI DISCOM", lambda: _extract_praapti(session)),
+            ("Grid-India PSP PDF", lambda: [_extract_grid_india(session)]),
+            ("PPAC Petroleum", lambda: [_extract_ppac(session)]),
+            ("PPAC Bitumen (ICR PDF)", lambda: [_extract_ppac_bitumen_icr(session)]),
+            ("CEA Installed Capacity (NPP PDF)", lambda: _extract_cea_installed_capacity(session, mode=mode)),
+            ("PRAAPTI DISCOM", lambda: [_extract_praapti(session)]),
         ):
             try:
-                bundles.append(fn())
+                bundles.extend(fn())
             except Exception as exc:
                 logger.error("energy_power sub-feed FAILED [%s]: %s", name, exc)
                 errors.append(f"{name}: {exc}")

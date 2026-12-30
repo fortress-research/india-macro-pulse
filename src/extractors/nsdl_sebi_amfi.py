@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import logging
+import math
 import re
 import statistics
 from typing import Any
@@ -23,6 +24,7 @@ import openpyxl
 import pandas as pd
 import pdfplumber
 import urllib3
+from lxml import html as lhtml
 
 from src.extractors.base import (
     ExtractorBundle,
@@ -37,8 +39,13 @@ logger = logging.getLogger(__name__)
 
 AMFI_NAV_URL = "https://www.amfiindia.com/spages/NAVAll.txt"
 AMFI_MONTHLY_URL = "https://www.amfiindia.com/research-information/amfi-monthly"
+AMFI_SIP_URL = "https://www.amfiindia.com/mutual-fund"
 NSDL_FPI_LATEST_URL = "https://www.fpi.nsdl.co.in/web/Reports/Latest.aspx"
 NSDL_FPI_YEARWISE_URL = "https://www.fpi.nsdl.co.in/web/Reports/Yearwise.aspx?RptType=5"
+NSDL_FPI_FORTNIGHTLY_URL = "https://www.fpi.nsdl.co.in/web/Reports/FPI_Fortnightly_Selection.aspx"
+NSDL_FPI_WEB_BASE = "https://www.fpi.nsdl.co.in/web/"
+GICOUNCIL_FLASH_URL = "https://www.gicouncil.in/flash-figures"
+LIFEINSCOUNCIL_NBP_URL = "https://www.lifeinscouncil.org/industry%20information/nbp.aspx"
 RBI_BULLETIN_URL = "https://www.rbi.org.in/Scripts/BS_ViewBulletin.aspx"
 SEBI_BULLETIN_LIST_URL = "https://www.sebi.gov.in/sebiweb/home/HomeAction.do?doListing=yes&sid=4&ssid=80&smid=107"
 
@@ -47,10 +54,11 @@ def _parse_float(val: Any) -> float | None:
     if val is None:
         return None
     s = str(val).replace(",", "").strip()
-    if not s or s.lower() in {"-", "na", "n/a", "nil", ".."}:
+    if not s or s.lower() in {"-", "na", "n/a", "nil", "..", "nan"}:
         return None
     try:
-        return float(s)
+        v = float(s)
+        return v if math.isfinite(v) else None
     except ValueError:
         return None
 
@@ -547,6 +555,490 @@ def _extract_sebi_demat_accounts(session: Any, *, mode: str = "daily") -> list[E
     return bundles
 
 
+def _extract_nsdl_fortnightly_sector_fpi(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """
+    Extract NSDL Fortnightly Sector-Wise FPI Equity AUC and compute the Top-Sector
+    (Financial Services) share % of Total FPI Equity AUC (`NSDL_FPI_TOP_SECTOR_WT_PCT`).
+    Backfills up to 24 recent fortnightly reports; daily mode fetches the latest report.
+    """
+    sel_resp = fetch_with_retry(NSDL_FPI_FORTNIGHTLY_URL, session=session, timeout=25)
+    rel_paths = list(
+        dict.fromkeys(
+            re.findall(
+                r"StaticReports/Fortnightly_Sector_wise_FII_Investment_Data/FIIInvestSector_[A-Za-z0-9]+\.html",
+                sel_resp.text,
+                re.I,
+            )
+        )
+    )
+    if not rel_paths:
+        raise ValueError("NSDL Fortnightly FPI selection page returned zero FIIInvestSector HTML links")
+
+    limit = 24 if mode == "backfill" else 1
+    bundles: list[ExtractorBundle] = []
+    headers = {"Referer": NSDL_FPI_FORTNIGHTLY_URL}
+
+    for rel in rel_paths[:limit]:
+        m_dt = re.search(r"FIIInvestSector_([A-Za-z]{3})(\d{2})(20\d{2})\.html", rel, re.I)
+        if not m_dt:
+            continue
+        try:
+            obs_date = dt.datetime.strptime(f"{m_dt.group(1)} {m_dt.group(2)} {m_dt.group(3)}", "%b %d %Y").date()
+        except ValueError:
+            continue
+
+        url = NSDL_FPI_WEB_BASE + rel.lstrip("~/")
+        try:
+            resp = fetch_with_retry(url, session=session, headers=headers, timeout=25)
+            tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
+            if not tables:
+                continue
+            df = tables[0]
+            if df.shape[0] < 6 or df.shape[1] < 4:
+                continue
+
+            # Locate the latest Equity AUC column (prefer INR Cr, fallback to any AUC Equity column)
+            auc_eq_col: int | None = None
+            for c in range(2, df.shape[1]):
+                h0 = str(df.iloc[0, c] or "").lower()
+                h1 = str(df.iloc[1, c] or "").lower()
+                h2 = str(df.iloc[2, c] or "").lower()
+                if "auc as on" in h0 and "inr" in h1 and h2.strip() == "equity":
+                    auc_eq_col = c
+            if auc_eq_col is None:
+                for c in range(2, df.shape[1]):
+                    h0 = str(df.iloc[0, c] or "").lower()
+                    h2 = str(df.iloc[2, c] or "").lower()
+                    if "auc as on" in h0 and h2.strip() == "equity":
+                        auc_eq_col = c
+            if auc_eq_col is None:
+                continue
+
+            fin_auc: float | None = None
+            max_sector_auc: float = 0.0
+            total_auc: float | None = None
+
+            for r_idx in range(3, df.shape[0]):
+                sec_name = re.sub(r"\s+", " ", str(df.iloc[r_idx, 1] or "")).strip()
+                sec_low = sec_name.lower()
+                val = _parse_float(df.iloc[r_idx, auc_eq_col])
+                if val is None or val <= 0:
+                    continue
+                if "grand total" in sec_low or sec_low == "total":
+                    total_auc = val
+                elif "financial services" in sec_low:
+                    fin_auc = val
+                    max_sector_auc = max(max_sector_auc, val)
+                elif sec_low not in {"sectors", "nan", ""}:
+                    max_sector_auc = max(max_sector_auc, val)
+
+            top_auc = fin_auc if fin_auc is not None else (max_sector_auc if max_sector_auc > 0 else None)
+            if total_auc and total_auc > 0 and top_auc is not None:
+                share_pct = round((top_auc / total_auc) * 100.0, 2)
+                if 1.0 <= share_pct <= 95.0:
+                    bundles.append(
+                        {
+                            "filename": f"nsdl_fpi_sector_auc_{obs_date.isoformat()}.html",
+                            "raw_bytes": resp.content,
+                            "native_freq": "D",
+                            "records": [
+                                {
+                                    "series_id": "NSDL_FPI_TOP_SECTOR_WT_PCT",
+                                    "obs_date": obs_date,
+                                    "value": share_pct,
+                                    "base_year": "NA",
+                                }
+                            ],
+                            "source_url": url,
+                        }
+                    )
+                    logger.info("NSDL Fortnightly Sector FPI (%s) -> Top Sector Share=%.2f%%", obs_date.isoformat(), share_pct)
+        except Exception as exc:
+            logger.warning("Skipping NSDL Fortnightly FPI %s: %s", url, exc)
+
+    if not bundles:
+        raise ValueError("NSDL Fortnightly Sector FPI parsed zero observations")
+    return bundles
+
+
+_MONTH_MAP: dict[str, int] = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+
+
+def _extract_amfi_sip_data(session: Any) -> ExtractorBundle:
+    """
+    Extract official AMFI Monthly SIP Gross Contribution (`AMFI_SIP_GROSS_CR`, FY 2016-17 to present)
+    and Monthly SIP Stoppage Ratio (`AMFI_SIP_STOPPAGE_PCT` = discontinued / newly registered * 100)
+    from https://www.amfiindia.com/mutual-fund.
+    """
+    resp = fetch_with_retry(AMFI_SIP_URL, session=session, timeout=25)
+    tables = pd.read_html(io.StringIO(resp.text), flavor="lxml")
+    if not tables:
+        raise ValueError("AMFI SIP page returned zero HTML tables")
+
+    records: list[ObservationRecord] = []
+    seen: set[tuple[str, dt.date]] = set()
+
+    for tbl in tables:
+        # Flatten potential MultiIndex columns
+        cols = [
+            " ".join(str(x) for x in c if str(x) != "nan").strip() if isinstance(c, tuple) else str(c).strip()
+            for c in tbl.columns
+        ]
+        cols_low = [c.lower() for c in cols]
+
+        # Table A: Month x FY matrix of SIP Contribution (Rs Cr)
+        fy_cols: list[tuple[int, int]] = []
+        for idx, c in enumerate(cols):
+            m_fy = re.search(r"FY\s*(20\d{2})\s*[-–]\s*(\d{2})", c, re.I)
+            if m_fy:
+                fy_cols.append((idx, int(m_fy.group(1))))
+
+        if fy_cols:
+            for _, row in tbl.iterrows():
+                m_lbl = re.sub(r"[^a-z]", "", str(row.iloc[0] or "").strip().lower())
+                mo = _MONTH_MAP.get(m_lbl)
+                if mo is None:
+                    continue
+                for col_idx, fy_start in fy_cols:
+                    val = _parse_float(row.iloc[col_idx])
+                    if val is None or val <= 0:
+                        continue
+                    yr = fy_start if mo >= 4 else fy_start + 1
+                    obs_date = _month_end(yr, mo)
+                    key = ("AMFI_SIP_GROSS_CR", obs_date)
+                    if key not in seen:
+                        seen.add(key)
+                        records.append(
+                            {
+                                "series_id": "AMFI_SIP_GROSS_CR",
+                                "obs_date": obs_date,
+                                "value": round(val, 2),
+                                "base_year": "NA",
+                            }
+                        )
+            continue
+
+        # Table B: Monthly SIP Accounts Registered vs Discontinued (Stoppage Ratio %)
+        reg_idx = next((i for i, c in enumerate(cols_low) if "new sip" in c and "registered" in c), None)
+        disc_idx = next((i for i, c in enumerate(cols_low) if "discontinued" in c), None)
+        if reg_idx is not None and disc_idx is not None:
+            for _, row in tbl.iterrows():
+                raw_m = re.sub(r"\s+", " ", str(row.iloc[0] or "")).strip()
+                m_mon = re.match(r"^([A-Za-z]{3,9})\s*[-–]\s*(\d{2})$", raw_m)
+                if not m_mon:
+                    continue
+                mo = _MONTH_MAP.get(m_mon.group(1).lower())
+                if mo is None:
+                    continue
+                yr = 2000 + int(m_mon.group(2))
+                reg_val = _parse_float(row.iloc[reg_idx])
+                disc_val = _parse_float(row.iloc[disc_idx])
+                if reg_val and reg_val > 0 and disc_val is not None and disc_val >= 0:
+                    obs_date = _month_end(yr, mo)
+                    stoppage_pct = round((disc_val / reg_val) * 100.0, 2)
+                    key = ("AMFI_SIP_STOPPAGE_PCT", obs_date)
+                    if key not in seen:
+                        seen.add(key)
+                        records.append(
+                            {
+                                "series_id": "AMFI_SIP_STOPPAGE_PCT",
+                                "obs_date": obs_date,
+                                "value": stoppage_pct,
+                                "base_year": "NA",
+                            }
+                        )
+
+    if not records:
+        raise ValueError("AMFI SIP page parsed zero gross inflow or stoppage observations")
+    records.sort(key=lambda r: (r["series_id"], r["obs_date"]))
+    logger.info("AMFI SIP data -> %d total rows", len(records))
+    return {
+        "filename": f"amfi_sip_data_{dt.date.today().isoformat()}.html",
+        "raw_bytes": resp.content,
+        "native_freq": "M",
+        "records": records,
+        "source_url": AMFI_SIP_URL,
+    }
+
+
+def _extract_gicouncil_nonlife_gdpi(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """
+    Extract official monthly Non-Life Insurance Gross Direct Premium Income (`IRDAI_NONLIFE_GDPI_CR`, Rs Cr)
+    from General Insurance Council Flash Report PDFs (https://www.gicouncil.in/flash-figures).
+    """
+    page_resp = fetch_with_retry(GICOUNCIL_FLASH_URL, session=session, timeout=25)
+    raw_links = list(dict.fromkeys(re.findall(r'href=["\']([^"\']*flash-report[^"\']*\.pdf)["\']', page_resp.text, re.I)))
+    if not raw_links:
+        raise ValueError("GI Council flash-figures page returned zero flash-report PDF links")
+
+    dated_links: list[tuple[dt.date, str]] = []
+    for href in raw_links:
+        m = re.search(r"flash-report-([a-z]+)-(20\d{2})\.pdf", href, re.I)
+        if not m:
+            continue
+        mo = _MONTH_MAP.get(m.group(1).lower())
+        if mo is None:
+            continue
+        yr = int(m.group(2))
+        url = f"https://www.gicouncil.in{href}" if href.startswith("/") else href
+        dated_links.append((_month_end(yr, mo), url))
+
+    dated_links.sort(key=lambda x: x[0], reverse=True)
+    limit = 12 if mode == "backfill" else 1
+    bundles: list[ExtractorBundle] = []
+    seen_dates: set[dt.date] = set()
+
+    for obs_date, pdf_url in dated_links[:limit]:
+        try:
+            resp = fetch_with_retry(pdf_url, session=session, timeout=25)
+            if resp.content[:4] != b"%PDF":
+                continue
+
+            curr_gdpi: float | None = None
+            prev_gdpi: float | None = None
+
+            with pdfplumber.open(io.BytesIO(resp.content)) as pdf:
+                tables = pdf.pages[0].extract_tables() or []
+                for tbl in tables:
+                    for row in tbl:
+                        if not row:
+                            continue
+                        lbl = re.sub(r"\s+", " ", str(row[0] or "")).strip().lower()
+                        if lbl == "grand total":
+                            nums = [_clean_pdf_num(c) for c in row[1:] if _clean_pdf_num(c) is not None]
+                            if nums:
+                                curr_gdpi = nums[0]
+                            if len(nums) >= 2:
+                                prev_gdpi = nums[1]
+                            break
+                    if curr_gdpi is not None:
+                        break
+
+                if curr_gdpi is None:
+                    txt = pdf.pages[0].extract_text() or ""
+                    for line in txt.splitlines():
+                        if re.match(r"^\s*Grand Total\s+[\d,]", line, re.I) and "excl" not in line.lower():
+                            # Extract numbers like '30,735.60' or spaced '2 6,899.24'
+                            nums = [
+                                _clean_pdf_num(m_n)
+                                for m_n in re.findall(r"\d[\d\s,]*\.\d{2}", line)
+                                if _clean_pdf_num(m_n) is not None
+                            ]
+                            if nums:
+                                curr_gdpi = nums[0]
+                            if len(nums) >= 2:
+                                prev_gdpi = nums[1]
+                            break
+
+            records: list[ObservationRecord] = []
+            if curr_gdpi is not None and curr_gdpi > 0 and obs_date not in seen_dates:
+                seen_dates.add(obs_date)
+                records.append(
+                    {
+                        "series_id": "IRDAI_NONLIFE_GDPI_CR",
+                        "obs_date": obs_date,
+                        "value": round(curr_gdpi, 2),
+                        "base_year": "NA",
+                    }
+                )
+            prev_obs = _month_end(obs_date.year - 1, obs_date.month)
+            if prev_gdpi is not None and prev_gdpi > 0 and prev_obs not in seen_dates:
+                seen_dates.add(prev_obs)
+                records.append(
+                    {
+                        "series_id": "IRDAI_NONLIFE_GDPI_CR",
+                        "obs_date": prev_obs,
+                        "value": round(prev_gdpi, 2),
+                        "base_year": "NA",
+                    }
+                )
+
+            if records:
+                bundles.append(
+                    {
+                        "filename": f"gicouncil_flash_gdpi_{obs_date.isoformat()}.pdf",
+                        "raw_bytes": resp.content,
+                        "native_freq": "M",
+                        "records": records,
+                        "source_url": pdf_url,
+                    }
+                )
+                logger.info("GI Council Flash GDPI (%s) -> %.2f Cr", obs_date.isoformat(), curr_gdpi or 0.0)
+        except Exception as exc:
+            logger.warning("Skipping GI Council Flash PDF %s: %s", pdf_url, exc)
+
+    if not bundles:
+        raise ValueError("GI Council Flash Report PDFs parsed zero Non-Life GDPI observations")
+    return bundles
+
+
+def _extract_lifeinscouncil_ape(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """
+    Extract official monthly Life Insurance Industry APE (`IRDAI_LIFE_APE_CR`, Rs Cr)
+    from Life Insurance Council New Business Performance portal (ASP.NET postback).
+    APE = Non-Single Premium (Ind + Group + Group YR) + 10% * Single Premium (Ind + Group).
+    """
+    r0 = fetch_with_retry(LIFEINSCOUNCIL_NBP_URL, session=session, timeout=25)
+    doc0 = lhtml.fromstring(r0.text)
+    yr_opts = [
+        (o.get("value", ""), (o.text or "").strip())
+        for o in doc0.xpath('//select[@id="MainContent_drplistyear"]/option')
+        if o.get("value") and o.get("value") != "0"
+    ]
+    if not yr_opts:
+        raise ValueError("Life Insurance Council NBP page returned zero year options")
+
+    # Latest year already provides both current month (col 2) and prior-year same month (col 4)
+    target_years = yr_opts[:2] if mode == "backfill" else yr_opts[:1]
+    max_months_per_yr = 12 if mode == "backfill" else 1
+    bundles: list[ExtractorBundle] = []
+    seen_dates: set[dt.date] = set()
+
+    for yr_val, yr_text in target_years:
+        try:
+            yr_int = int(yr_text)
+        except ValueError:
+            continue
+
+        form1 = {inp.get("name"): inp.get("value", "") for inp in doc0.xpath("//input[@name]") if inp.get("type") != "submit"}
+        form1["__EVENTTARGET"] = "ctl00$MainContent$drplistyear"
+        form1["__EVENTARGUMENT"] = ""
+        form1["ctl00$MainContent$drplistyear"] = yr_val
+        r1 = session.post(LIFEINSCOUNCIL_NBP_URL, data=form1, timeout=25)
+        r1.raise_for_status()
+        doc1 = lhtml.fromstring(r1.text)
+
+        m_opts = [
+            (o.get("value", ""), (o.text or "").strip())
+            for o in doc1.xpath('//select[@id="MainContent_drplistmonth"]/option')
+            if o.get("value") and o.get("value") != "0"
+        ]
+        if not m_opts:
+            continue
+
+        cur_doc = doc1
+        for m_val, m_text in m_opts[:max_months_per_yr]:
+            mo = _MONTH_MAP.get(m_text.lower())
+            if mo is None:
+                continue
+            obs_date = _month_end(yr_int, mo)
+            prev_obs = _month_end(yr_int - 1, mo)
+            if obs_date in seen_dates and prev_obs in seen_dates:
+                continue
+
+            try:
+                form2 = {
+                    inp.get("name"): inp.get("value", "")
+                    for inp in cur_doc.xpath("//input[@name]")
+                    if inp.get("type") != "submit"
+                }
+                form2["__EVENTTARGET"] = ""
+                form2["__EVENTARGUMENT"] = ""
+                form2["ctl00$MainContent$drplistyear"] = yr_val
+                form2["ctl00$MainContent$drplistmonth"] = m_val
+                form2["ctl00$MainContent$btngetdata"] = "Get Data"
+                r2 = session.post(LIFEINSCOUNCIL_NBP_URL, data=form2, timeout=25)
+                r2.raise_for_status()
+                cur_doc = lhtml.fromstring(r2.text)
+
+                tables = pd.read_html(io.StringIO(r2.text), flavor="lxml")
+                nbp_tbl = next(
+                    (
+                        t
+                        for t in tables
+                        if t.shape[0] > 20
+                        and t.shape[1] >= 6
+                        and t.iloc[:, 1].astype(str).str.contains("GRAND TOTAL", case=False, na=False).any()
+                    ),
+                    None,
+                )
+                if nbp_tbl is None:
+                    continue
+
+                # Sum insurer-level APE components (skip PRIVATE TOTAL / GRAND TOTAL summary blocks)
+                curr_ape = 0.0
+                prev_ape = 0.0
+                in_summary_block = False
+                for _, row in nbp_tbl.iterrows():
+                    s_no = str(row.iloc[0] or "").strip()
+                    lbl = re.sub(r"\s+", " ", str(row.iloc[1] or "")).strip().lower()
+                    if s_no and s_no.isdigit():
+                        in_summary_block = False
+                    elif "private total" in lbl or "grand total" in lbl or "industry total" in lbl:
+                        in_summary_block = True
+                        continue
+                    if in_summary_block:
+                        continue
+
+                    weight: float | None = None
+                    if lbl in {"individual non single premium", "group non single premium", "group yearly renewable premium"}:
+                        weight = 1.0
+                    elif lbl in {"individual single premium", "group single premium"}:
+                        weight = 0.1
+                    if weight is None:
+                        continue
+
+                    v_curr = _parse_float(row.iloc[2])
+                    v_prev = _parse_float(row.iloc[4])
+                    if v_curr is not None:
+                        curr_ape += weight * v_curr
+                    if v_prev is not None:
+                        prev_ape += weight * v_prev
+
+                records: list[ObservationRecord] = []
+                if curr_ape > 0 and obs_date not in seen_dates:
+                    seen_dates.add(obs_date)
+                    records.append(
+                        {
+                            "series_id": "IRDAI_LIFE_APE_CR",
+                            "obs_date": obs_date,
+                            "value": round(curr_ape, 2),
+                            "base_year": "NA",
+                        }
+                    )
+                if prev_ape > 0 and prev_obs not in seen_dates:
+                    seen_dates.add(prev_obs)
+                    records.append(
+                        {
+                            "series_id": "IRDAI_LIFE_APE_CR",
+                            "obs_date": prev_obs,
+                            "value": round(prev_ape, 2),
+                            "base_year": "NA",
+                        }
+                    )
+
+                if records:
+                    bundles.append(
+                        {
+                            "filename": f"lifeinscouncil_nbp_ape_{obs_date.isoformat()}.html",
+                            "raw_bytes": r2.content,
+                            "native_freq": "M",
+                            "records": records,
+                            "source_url": LIFEINSCOUNCIL_NBP_URL,
+                        }
+                    )
+                    logger.info("Life Insurance Council APE (%s) -> %.2f Cr", obs_date.isoformat(), curr_ape)
+            except Exception as exc:
+                logger.warning("Skipping Life Council NBP %s-%s: %s", yr_int, m_text, exc)
+
+    if not bundles:
+        raise ValueError("Life Insurance Council NBP parsed zero Life APE observations")
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
     """Run AMFI Daily NAV, AMFI Monthly AUM/Cash/SMID, SEBI Monthly Demat, NSDL Daily & Historical FPI, and RBI Table 31."""
     session = build_session()
@@ -558,9 +1050,13 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
         tasks = [
             ("AMFI Daily NAV", lambda: [_extract_amfi_nav(session)]),
             ("AMFI Monthly AUM/Cash/SMID PDF", lambda: _extract_amfi_monthly_aum_pdf(session, mode=mode)),
+            ("AMFI Monthly SIP Contribution & Stoppage", lambda: [_extract_amfi_sip_data(session)]),
             ("SEBI Bulletin Demat Accounts", lambda: _extract_sebi_demat_accounts(session, mode=mode)),
             ("NSDL Daily FPI", lambda: [_extract_nsdl_fpi(session)]),
             ("NSDL Yearwise FPI History", lambda: [_extract_nsdl_yearwise_fpi(session)]),
+            ("NSDL Fortnightly Sector FPI AUC", lambda: _extract_nsdl_fortnightly_sector_fpi(session, mode=mode)),
+            ("GI Council Non-Life GDPI", lambda: _extract_gicouncil_nonlife_gdpi(session, mode=mode)),
+            ("Life Insurance Council APE", lambda: _extract_lifeinscouncil_ape(session, mode=mode)),
             ("RBI T31 New Capital Issues", lambda: [_extract_rbi_capital_issues_t31(session)]),
         ]
         for name, fn in tasks:

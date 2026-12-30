@@ -62,10 +62,11 @@ def _month_end(year: int, month: int) -> dt.date:
 
 
 def parse_tradestat_hs_html(html: str, *, obs_date: dt.date | None = None) -> list[ObservationRecord]:
-    """Parse MoCI TradeStat 2-digit HS import table for HS 84, HS 85, and Capital Goods Total (US$ Mn)."""
+    """Parse MoCI TradeStat 2-digit HS import table for HS 15 (Edible Oils), HS 84, HS 85, and Capital Goods Total (US$ Mn)."""
     obs_date = obs_date or (dt.date.today().replace(day=1) - dt.timedelta(days=1))
     tables = pd.read_html(io.StringIO(html), flavor="lxml")
     records: list[ObservationRecord] = []
+    hs15_val: float | None = None
     hs84_val: float | None = None
     hs85_val: float | None = None
 
@@ -76,7 +77,13 @@ def parse_tradestat_hs_html(html: str, *, obs_date: dt.date | None = None) -> li
         val_col_idx = 5 if tbl.shape[1] >= 6 else -1
         for _, row in tbl.iterrows():
             hs = str(row.iloc[1] if tbl.shape[1] >= 6 else row.iloc[0] or "").strip().zfill(2)
-            if hs == "84":
+            if hs == "15":
+                hs15_val = _parse_float(row.iloc[val_col_idx])
+                if hs15_val is not None:
+                    records.append(
+                        {"series_id": "MOCI_EDIBLE_OIL_IMPORTS_USD_MN", "obs_date": obs_date, "value": hs15_val, "base_year": "NA"}
+                    )
+            elif hs == "84":
                 hs84_val = _parse_float(row.iloc[val_col_idx])
                 if hs84_val is not None:
                     records.append(

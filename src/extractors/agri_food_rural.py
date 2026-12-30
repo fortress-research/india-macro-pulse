@@ -41,6 +41,9 @@ CWC_RESERVOIR_URLS = (
 )
 DCA_FOOD_URL = "https://fcainfoweb.nic.in/reports/report_menu_web.aspx"
 FCI_STOCKS_URL = "https://fci.gov.in/statistical-data/stock"
+IMD_ISMR_URL = "https://mausam.imd.gov.in/responsive/ismr_departure.php"
+AGRIWELFARE_CROP_URL = "https://agriwelfare.gov.in/cwwg/crop-situation"
+AGRIWELFARE_BASE_URL = "https://agriwelfare.gov.in"
 
 
 def _parse_float(val: Any) -> float | None:
@@ -348,8 +351,175 @@ def _extract_dca_food(session: Any) -> ExtractorBundle:
     }
 
 
+def parse_imd_ismr_html(html: str, *, min_year: int = 2015) -> list[ObservationRecord]:
+    """
+    Parse IMD All-India Monsoon Rainfall % Departure HTML table (`ismr_departure.php`)
+    for monthly monsoon departure % (JUN, JUL, AUG, SEP) -> `IMD_RAINFALL_DEP_PCT`.
+    """
+    tables = pd.read_html(io.StringIO(html), flavor="lxml")
+    if not tables:
+        raise ValueError("IMD ISMR departure page returned zero HTML tables")
+
+    df = tables[0]
+    cols = {str(c).strip().upper(): idx for idx, c in enumerate(df.columns)}
+    if "YEAR" not in cols:
+        raise ValueError("IMD ISMR departure table missing YEAR column")
+
+    month_cols = [(6, 30, "JUN"), (7, 31, "JUL"), (8, 31, "AUG"), (9, 30, "SEP")]
+    records: list[ObservationRecord] = []
+    for _, row in df.iterrows():
+        yr_raw = str(row.iloc[cols["YEAR"]]).strip()
+        if not re.fullmatch(r"(?:19|20)\d{2}", yr_raw):
+            continue
+        yr = int(yr_raw)
+        if yr < min_year:
+            continue
+        for mon, day, cname in month_cols:
+            if cname not in cols:
+                continue
+            val = _parse_float(row.iloc[cols[cname]])
+            if val is not None:
+                records.append(
+                    {
+                        "series_id": "IMD_RAINFALL_DEP_PCT",
+                        "obs_date": dt.date(yr, mon, day),
+                        "value": round(val, 2),
+                        "base_year": "1971-2020",
+                    }
+                )
+
+    if not records:
+        raise ValueError("IMD ISMR departure table parsed zero rainfall departure observations")
+    return records
+
+
+def _extract_imd_rainfall(session: Any, *, mode: str = "daily") -> ExtractorBundle:
+    """Fetch IMD All-India Monsoon Rainfall % Departure HTML table (`mausam.imd.gov.in`)."""
+    resp = fetch_with_retry(IMD_ISMR_URL, session=session, timeout=25)
+    min_year = 1901 if mode == "backfill" else 2015
+    records = parse_imd_ismr_html(resp.text, min_year=min_year)
+    latest_dt = max(r["obs_date"] for r in records if isinstance(r["obs_date"], dt.date))
+    logger.info("IMD ISMR Rainfall Departure (%s, latest=%s) -> %d rows", mode, latest_dt.isoformat(), len(records))
+    return {
+        "filename": f"imd_ismr_departure_{latest_dt.isoformat()}.html",
+        "raw_bytes": resp.content,
+        "native_freq": "M",
+        "records": records,
+        "source_url": IMD_ISMR_URL,
+    }
+
+
+def parse_moa_sowing_pdf(raw_bytes: bytes) -> list[ObservationRecord]:
+    """
+    Parse DA&FW CWWG Weekly Crop Area Sown PDF (`agriwelfare.gov.in`)
+    for All-India Total Progressive Crop Area Sown (in Lakh Hectares) -> `MOA_SOWING_AREA_LH`.
+    """
+    with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+        text = "\n".join((pg.extract_text() or "") for pg in pdf.pages[:2])
+
+    obs_date: dt.date | None = None
+    m_iso = re.search(r"as\s+on\s+(\d{4})-(\d{1,2})-(\d{1,2})", text, re.I)
+    m_dmy = re.search(r"as\s+on\s+(\d{1,2})[./-](\d{1,2})[./-](\d{4})", text, re.I)
+    if m_iso:
+        obs_date = dt.date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+    elif m_dmy:
+        obs_date = dt.date(int(m_dmy.group(3)), int(m_dmy.group(2)), int(m_dmy.group(1)))
+    if obs_date is None:
+        raise ValueError("MoA Crop Sowing PDF missing 'as on' report date")
+
+    # Match "Grand Total 659.72 689.42 582.53 630.70 -48.18" or "Total Crops 647.61 690.68 18.02 28.26 -10.25"
+    # Columns: [Normal Area, Final Est PrevYr, Area Sown CurrYr, Area Sown PrevYr Corresp, Diff]
+    m_tot = re.search(r"(?:Grand\s+Total|Total\s+Crops)\s+([^\n]+)", text, re.I)
+    if not m_tot:
+        raise ValueError("MoA Crop Sowing PDF missing Grand Total / Total Crops row")
+
+    nums = [_parse_float(x) for x in re.findall(r"-?[\d,]+(?:\.\d+)?", m_tot.group(1))]
+    nums = [n for n in nums if n is not None]
+    if len(nums) < 4:
+        raise ValueError(f"MoA Crop Sowing total row had {len(nums)} numeric columns (expected >= 4)")
+
+    curr_lh = round(nums[2], 2)
+    prev_lh = round(nums[3], 2)
+    try:
+        prev_date = obs_date.replace(year=obs_date.year - 1)
+    except ValueError:
+        prev_date = obs_date.replace(year=obs_date.year - 1, day=28)
+
+    records: list[ObservationRecord] = []
+    if curr_lh > 0:
+        records.append({"series_id": "MOA_SOWING_AREA_LH", "obs_date": obs_date, "value": curr_lh, "base_year": "NA"})
+    if prev_lh > 0:
+        records.append({"series_id": "MOA_SOWING_AREA_LH", "obs_date": prev_date, "value": prev_lh, "base_year": "NA"})
+    if not records:
+        raise ValueError("MoA Crop Sowing PDF parsed zero positive sowing area values")
+    return records
+
+
+def _extract_moa_sowing(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
+    """
+    Discover latest DA&FW CWWG Weekly Crop Situation PDFs via Playwright on
+    `https://agriwelfare.gov.in/cwwg/crop-situation` and extract Total Sown Area (Lakh Ha).
+    """
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(ignore_https_errors=True)
+            page = ctx.new_page()
+            page.goto(AGRIWELFARE_CROP_URL, wait_until="networkidle", timeout=35_000)
+            page.wait_for_timeout(2000)
+            raw_hrefs: list[str] = page.eval_on_selector_all(
+                "a[href$='.pdf']",
+                "els => els.map(e => e.getAttribute('href')).filter(Boolean)",
+            )
+        finally:
+            browser.close()
+
+    pdf_urls = list(
+        dict.fromkeys(
+            urljoin(AGRIWELFARE_BASE_URL, h)
+            for h in raw_hrefs
+            if "crop" in h.lower() or "/agriwelfare/" in h.lower()
+        )
+    )
+    if not pdf_urls:
+        raise ValueError("AgriWelfare Crop Situation page returned zero weekly Crop PDF links")
+
+    limit = 10 if mode == "backfill" else 2
+    bundles: list[ExtractorBundle] = []
+    seen_dates: set[dt.date] = set()
+
+    for pdf_url in pdf_urls[:limit]:
+        try:
+            r_pdf = fetch_with_retry(pdf_url, session=session, timeout=30)
+            if r_pdf.content[:4] != b"%PDF":
+                continue
+            records = parse_moa_sowing_pdf(r_pdf.content)
+            obs_date = max(r["obs_date"] for r in records if isinstance(r["obs_date"], dt.date))
+            if obs_date in seen_dates:
+                continue
+            seen_dates.add(obs_date)
+            bundles.append(
+                {
+                    "filename": f"moa_crop_sowing_{obs_date.isoformat()}.pdf",
+                    "raw_bytes": r_pdf.content,
+                    "native_freq": "W",
+                    "records": records,
+                    "source_url": pdf_url,
+                }
+            )
+        except Exception as exc:
+            logger.warning("Skipping MoA Crop Sowing PDF %s: %s", pdf_url, exc)
+
+    if not bundles:
+        raise ValueError("MoA Crop Situation PDFs yielded zero valid sowing area observations")
+    logger.info("MoA Crop Sowing (%s) -> %d weekly report(s)", mode, len(bundles))
+    return bundles
+
+
 def extract(mode: str = "daily") -> list[ExtractorBundle]:
-    """Run CWC Reservoir PDF, DCA Retail Food, and FCI Central Pool Stocks extractors."""
+    """Run CWC Reservoir PDF, IMD Rainfall Departure, MoA Crop Sowing, DCA Retail Food, and FCI Stocks extractors."""
     session = build_session()
     session.verify = False
     bundles: list[ExtractorBundle] = []
@@ -358,6 +528,8 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
     try:
         for name, fn in (
             ("CWC Reservoir PDF", lambda: _extract_cwc_reservoir(session, mode=mode)),
+            ("IMD ISMR Rainfall Departure", lambda: [_extract_imd_rainfall(session, mode=mode)]),
+            ("MoA Weekly Crop Sowing PDF", lambda: _extract_moa_sowing(session, mode=mode)),
             ("DCA Daily Retail Food", lambda: [_extract_dca_food(session)]),
             ("FCI Foodgrain Stocks", lambda: [_extract_fci_stocks(session, mode=mode)]),
         ):

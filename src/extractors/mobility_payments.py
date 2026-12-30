@@ -250,10 +250,134 @@ DGCA_PORTAL_URL = "https://www.dgca.gov.in/digigov-portal/"
 DGCA_S3_BASE = "https://public-prd-dgca.s3.ap-south-1.amazonaws.com/"
 
 
+def parse_ppac_icr_mobility_pdf(raw_bytes: bytes) -> list[ObservationRecord]:
+    """
+    Parse PPAC Industry Consumption Review (ICR) PDF for:
+      - Retail Auto Registrations (FADA/Vahan): PV (Table-2), 2W & 3W (Table-3),
+        Commercial Vehicles & Tractors (Table-4).
+      - Total Aircraft Movements / Flights (Table-7A, AAI/DGCA data in '000 -> total flights).
+    """
+    pages_text: list[str] = []
+    with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+        for pg in pdf.pages:
+            pages_text.append(pg.extract_text() or "")
+
+    # Retail auto tables live on pages ~10-18; aircraft movements live around page ~24-28
+    auto_text = "\n".join(pages_text[9:18]) if len(pages_text) > 9 else "\n".join(pages_text)
+    full_text = "\n".join(pages_text)
+
+    # Determine reporting month & year from "October 2026"
+    m_dt = re.search(
+        r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})",
+        auto_text or full_text,
+        re.I,
+    )
+    if not m_dt:
+        raise ValueError("PPAC ICR PDF missing reporting month/year on Retail Auto pages")
+    d0 = dt.datetime.strptime(f"{m_dt.group(1)} {m_dt.group(2)}", "%B %Y").date()
+    obs_date = _month_end(d0.year, d0.month)
+    prev_date = _month_end(obs_date.year - 1, obs_date.month)
+
+    records: list[ObservationRecord] = []
+
+    # Table-2: "Total PV 592,032 507,768 -14.2%" -> [PrevYr, CurrYr]
+    m_pv = re.search(r"Total\s+PV\s+([\d,]+)\s+([\d,]+)", auto_text, re.I)
+    if m_pv:
+        pv_prev = _parse_float(m_pv.group(1))
+        pv_curr = _parse_float(m_pv.group(2))
+        if pv_prev is not None:
+            records.append({"series_id": "VAHAN_PV_REGISTRATIONS", "obs_date": prev_date, "value": pv_prev, "base_year": "NA"})
+        if pv_curr is not None:
+            records.append({"series_id": "VAHAN_PV_REGISTRATIONS", "obs_date": obs_date, "value": pv_curr, "base_year": "NA"})
+
+    # Table-3: "2W 3,239,949 2,321,419 -28.4%" (fallback to prose in lacs if table row absent)
+    m_2w_tbl = re.search(r"(?:^|\n)\s*2W\s+([\d,]+)\s+([\d,]+)", auto_text, re.I)
+    if m_2w_tbl:
+        v_prev = _parse_float(m_2w_tbl.group(1))
+        v_curr = _parse_float(m_2w_tbl.group(2))
+        if v_prev is not None:
+            records.append({"series_id": "VAHAN_2W_REGISTRATIONS", "obs_date": prev_date, "value": v_prev, "base_year": "NA"})
+        if v_curr is not None:
+            records.append({"series_id": "VAHAN_2W_REGISTRATIONS", "obs_date": obs_date, "value": v_curr, "base_year": "NA"})
+    else:
+        m_2w_curr = re.search(r"Two-wheeler\s+sales[\s\S]{0,120}?of\s+([\d.]+)\s+lac", auto_text, re.I)
+        m_2w_prev = re.search(r"over\s+volume\s+of\s+([\d.]+)\s+lac", auto_text, re.I)
+        if m_2w_curr:
+            v_curr = _parse_float(m_2w_curr.group(1))
+            if v_curr is not None:
+                records.append({"series_id": "VAHAN_2W_REGISTRATIONS", "obs_date": obs_date, "value": round(v_curr * 100_000.0, 0), "base_year": "NA"})
+        if m_2w_prev:
+            v_prev = _parse_float(m_2w_prev.group(1))
+            if v_prev is not None:
+                records.append({"series_id": "VAHAN_2W_REGISTRATIONS", "obs_date": prev_date, "value": round(v_prev * 100_000.0, 0), "base_year": "NA"})
+
+    # Table-3: "Total Three Wheelers 136,025 141,420 4.0%" -> [PrevYr, CurrYr]
+    m_3w = re.search(r"Total\s+Three\s+Wheelers?\s+([\d,]+)\s+([\d,]+)", auto_text, re.I)
+    if m_3w:
+        v3_prev = _parse_float(m_3w.group(1))
+        v3_curr = _parse_float(m_3w.group(2))
+        if v3_prev is not None:
+            records.append({"series_id": "VAHAN_3W_REGISTRATIONS", "obs_date": prev_date, "value": v3_prev, "base_year": "NA"})
+        if v3_curr is not None:
+            records.append({"series_id": "VAHAN_3W_REGISTRATIONS", "obs_date": obs_date, "value": v3_curr, "base_year": "NA"})
+
+    # Table-4: "Total CVs 112561 115140 2.3%" and "Tractors 76898 79285 3.1%" -> [PrevYr, CurrYr]
+    m_cv = re.search(r"Total\s+CVs?\s+([\d,]+)\s+([\d,]+)", auto_text, re.I)
+    if m_cv:
+        cv_prev = _parse_float(m_cv.group(1))
+        cv_curr = _parse_float(m_cv.group(2))
+        if cv_prev is not None:
+            records.append({"series_id": "VAHAN_CV_REGISTRATIONS", "obs_date": prev_date, "value": cv_prev, "base_year": "NA"})
+        if cv_curr is not None:
+            records.append({"series_id": "VAHAN_CV_REGISTRATIONS", "obs_date": obs_date, "value": cv_curr, "base_year": "NA"})
+
+    m_tr = re.search(r"(?:^|\n)\s*Tractors?\s+([\d,]+)\s+([\d,]+)", auto_text, re.I)
+    if m_tr:
+        tr_prev = _parse_float(m_tr.group(1))
+        tr_curr = _parse_float(m_tr.group(2))
+        if tr_prev is not None:
+            records.append({"series_id": "VAHAN_TRACTOR_REGISTRATIONS", "obs_date": prev_date, "value": tr_prev, "base_year": "NA"})
+        if tr_curr is not None:
+            records.append({"series_id": "VAHAN_TRACTOR_REGISTRATIONS", "obs_date": obs_date, "value": tr_curr, "base_year": "NA"})
+
+    # Table-7A (around page 24-28; skip TOC on page 3):
+    # "Details pertaining to aircraft movements during September'26 in the country"
+    # Columns: [CurrYr (e.g. 2026-27), PrevYr (e.g. 2025-26), % CHANGE] in '000
+    air_text = "\n".join(pages_text[18:]) if len(pages_text) > 18 else full_text
+    m_7a = re.search(
+        r"Table\s*7A[^\n]*?during\s+(January|February|March|April|May|June|July|August|September|October|November|December)[\s'’`-]*(\d{2,4})([\s\S]{0,900})",
+        air_text,
+        re.I,
+    )
+    if m_7a:
+        yr_str = m_7a.group(2)
+        yr_7a = int(yr_str) if len(yr_str) == 4 else 2000 + int(yr_str)
+        d_7a = dt.datetime.strptime(f"{m_7a.group(1)} {yr_7a}", "%B %Y").date()
+        flights_curr_dt = _month_end(d_7a.year, d_7a.month)
+        flights_prev_dt = _month_end(d_7a.year - 1, d_7a.month)
+        block_7a = m_7a.group(3)
+        m_tot_fl = re.search(r"(?:^|\n)\s*Total\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)", block_7a, re.I)
+        if m_tot_fl:
+            fl_curr = _parse_float(m_tot_fl.group(1))
+            fl_prev = _parse_float(m_tot_fl.group(2))
+            if fl_curr is not None:
+                records.append(
+                    {"series_id": "DGCA_TOTAL_FLIGHTS", "obs_date": flights_curr_dt, "value": round(fl_curr * 1000.0, 0), "base_year": "NA"}
+                )
+            if fl_prev is not None:
+                records.append(
+                    {"series_id": "DGCA_TOTAL_FLIGHTS", "obs_date": flights_prev_dt, "value": round(fl_prev * 1000.0, 0), "base_year": "NA"}
+                )
+
+    if not records:
+        raise ValueError("PPAC ICR PDF parsed zero Retail Auto / Aircraft Movement figures")
+    return records
+
+
 def _extract_ppac_retail_auto_pdf(session: Any) -> ExtractorBundle:
     """
-    Extract official monthly Retail 2W & PV registrations from PPAC's Industry Consumption Review
-    PDF (Ministry of Petroleum & Natural Gas — Tables 2 & 3, FADA/Vahan retail auto data).
+    Extract official monthly Retail 2W, 3W, PV, CV, Tractor registrations (Tables 2-4, FADA/Vahan)
+    and Total Aircraft Movements (Table 7A) from PPAC's Industry Consumption Review PDF.
     """
     page_resp = fetch_with_retry(PPAC_SALES_URL, session=session, timeout=25)
     icr_links = re.findall(r'href=["\']([^"\']*ICR_[^"\']+\.pdf)["\']', page_resp.text, re.I)
@@ -264,50 +388,9 @@ def _extract_ppac_retail_auto_pdf(session: Any) -> ExtractorBundle:
     if pdf_resp.content[:4] != b"%PDF":
         raise ValueError(f"PPAC ICR link did not return a valid PDF: {pdf_url}")
 
-    full_text = ""
-    with pdfplumber.open(io.BytesIO(pdf_resp.content)) as pdf:
-        for pg in pdf.pages[9:14]:
-            full_text += "\n" + (pg.extract_text() or "")
-
-    # Determine month & year from "October 2026"
-    m_dt = re.search(
-        r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})",
-        full_text,
-        re.I,
-    )
-    if not m_dt:
-        raise ValueError("PPAC ICR PDF missing reporting month/year on Retail Auto pages")
-    d0 = dt.datetime.strptime(f"{m_dt.group(1)} {m_dt.group(2)}", "%B %Y").date()
-    obs_date = dt.date(d0.year, 12, 31) if d0.month == 12 else dt.date(d0.year, d0.month + 1, 1) - dt.timedelta(days=1)
-    prev_yr = obs_date.year - 1
-    prev_date = dt.date(prev_yr, 12, 31) if obs_date.month == 12 else dt.date(prev_yr, obs_date.month + 1, 1) - dt.timedelta(days=1)
-
-    records: list[ObservationRecord] = []
-    # Table-2: "Total PV 592,032 507,768 -14.2%" -> [PrevYr, CurrYr]
-    m_pv = re.search(r"Total\s+PV\s+([\d,]+)\s+([\d,]+)", full_text, re.I)
-    if m_pv:
-        pv_prev = _parse_float(m_pv.group(1))
-        pv_curr = _parse_float(m_pv.group(2))
-        if pv_prev is not None:
-            records.append({"series_id": "VAHAN_PV_REGISTRATIONS", "obs_date": prev_date, "value": pv_prev, "base_year": "NA"})
-        if pv_curr is not None:
-            records.append({"series_id": "VAHAN_PV_REGISTRATIONS", "obs_date": obs_date, "value": pv_curr, "base_year": "NA"})
-
-    # Two-Wheeler Sales prose: "Two-wheeler sales in October 2026 with a volume ... of 23.22 lacs ... volume of 32.34 lacs during October 2025"
-    m_2w_curr = re.search(r"Two-wheeler\s+sales[\s\S]{0,120}?of\s+([\d.]+)\s+lac", full_text, re.I)
-    m_2w_prev = re.search(r"over\s+volume\s+of\s+([\d.]+)\s+lac", full_text, re.I)
-    if m_2w_curr:
-        v_curr = _parse_float(m_2w_curr.group(1))
-        if v_curr is not None:
-            records.append({"series_id": "VAHAN_2W_REGISTRATIONS", "obs_date": obs_date, "value": round(v_curr * 100_000.0, 0), "base_year": "NA"})
-    if m_2w_prev:
-        v_prev = _parse_float(m_2w_prev.group(1))
-        if v_prev is not None:
-            records.append({"series_id": "VAHAN_2W_REGISTRATIONS", "obs_date": prev_date, "value": round(v_prev * 100_000.0, 0), "base_year": "NA"})
-
-    if not records:
-        raise ValueError("PPAC ICR PDF parsed zero Retail 2W/PV registration figures")
-    logger.info("PPAC ICR Retail Auto (%s) -> %d rows", obs_date.isoformat(), len(records))
+    records = parse_ppac_icr_mobility_pdf(pdf_resp.content)
+    obs_date = max(r["obs_date"] for r in records if isinstance(r["obs_date"], dt.date))
+    logger.info("PPAC ICR Retail Auto & Flights (%s) -> %d rows", obs_date.isoformat(), len(records))
     return {
         "filename": f"ppac_icr_retail_auto_{obs_date.isoformat()}.pdf",
         "raw_bytes": pdf_resp.content,
