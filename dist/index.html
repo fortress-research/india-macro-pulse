@@ -957,11 +957,18 @@
       <!-- ========================== PAGE 6: DATA HEALTH TRACKER ========================== -->
       <section class="page" id="page-risks" aria-label="Indicator Data Health Tracker">
         <div class="section-bar">
-          <h2 class="section-title">Indicator Data Health Tracker</h2>
+          <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+            <h2 class="section-title">Indicator Data Health Tracker</h2>
+            <div class="seg" id="healthViewFilter" role="tablist" aria-label="Select indicator universe">
+              <button class="seg-btn active" data-hv="standalone">Standalone (359)</button>
+              <button class="seg-btn" data-hv="consolidated">Consolidated (97)</button>
+              <button class="seg-btn" data-hv="core">Core Gold (94)</button>
+            </div>
+          </div>
           <div class="section-bar-right">
-            <input type="search" class="input" id="healthSearchInput" placeholder="Search indicator, domain, or source…" style="width:240px;" />
+            <input type="search" class="input" id="healthSearchInput" placeholder="Search indicator, domain, or source…" style="width:230px;" />
             <select class="input" id="healthDomainFilter" aria-label="Filter by domain">
-              <option value="all">All 9 Domains</option>
+              <option value="all">All Domains</option>
             </select>
             <div class="seg" id="healthStatusFilter" role="tablist" aria-label="Filter by data status">
               <button class="seg-btn active" data-hs="all">All</button>
@@ -977,7 +984,7 @@
           <article class="card layer-2 col-12">
             <div class="chart-head" style="margin-bottom:8px;">
               <div class="chart-title-row">
-                <span class="muted" id="healthTrackerSummary" style="font-size:12px;">Loading all 94 indicators…</span>
+                <span class="muted" id="healthTrackerSummary" style="font-size:12px;">Loading all extracted indicators…</span>
               </div>
             </div>
             <div class="table-scroll"><table class="data-table" id="healthTrackerTable"></table></div>
@@ -1096,6 +1103,7 @@
       sig1Sort: 'util_asc',
       themeFilter: 'all',
       showThemeTrends: false,
+      healthView: 'standalone',
       healthSearch: '',
       healthDomain: 'all',
       healthStatus: 'all'
@@ -2959,7 +2967,7 @@
       }
     }
 
-    function renderRisks() {
+    async function renderRisks() {
       const domSel = document.getElementById('healthDomainFilter');
       if (domSel && domSel.options.length <= 1 && DOM_INDEXES?.catalog) {
         DOM_INDEXES.catalog.forEach(d => {
@@ -2968,23 +2976,111 @@
           opt.textContent = d.domain;
           domSel.appendChild(opt);
         });
+        const lpOpt = document.createElement('option');
+        lpOpt.value = 'landing';
+        lpOpt.textContent = 'Landing Page Indicators';
+        domSel.appendChild(lpOpt);
       }
 
-      const allRows = [];
-      (DOM_INDEXES?.catalog || []).forEach(d => {
-        const cleanDom = d.domain.replace(/^\d+\.\s*/, '');
-        (d.indicators || []).forEach(ind => {
-          const statusKey = !ind.has_data ? 'missing' : (ind.is_stale ? 'stale' : 'fresh');
-          allRows.push({ slug: d.slug, domain: cleanDom, ind, statusKey });
-        });
+      if (state.healthView !== 'core') {
+        try {
+          await ensureCatalogLoaded();
+        } catch (err) {
+          document.getElementById('healthTrackerSummary').textContent = `Could not load catalog views: ${err.message}`;
+          return;
+        }
+      }
+
+      // Update view tab labels with live totals
+      const hvBtns = document.querySelectorAll('#healthViewFilter .seg-btn');
+      hvBtns.forEach(b => {
+        b.classList.toggle('active', b.dataset.hv === state.healthView);
+        if (b.dataset.hv === 'standalone' && CATALOG_VIEWS?.counts) {
+          b.textContent = `Standalone (${CATALOG_VIEWS.counts.standalone_live}/${CATALOG_VIEWS.counts.standalone_total})`;
+        } else if (b.dataset.hv === 'consolidated' && CATALOG_VIEWS?.counts) {
+          b.textContent = `Consolidated (${CATALOG_VIEWS.counts.consolidated_live}/${CATALOG_VIEWS.counts.consolidated_total})`;
+        } else if (b.dataset.hv === 'core' && DOM_INDEXES?.catalog) {
+          const tot = DOM_INDEXES.catalog.reduce((a, d) => a + (d.indicators?.length || 0), 0);
+          const liv = DOM_INDEXES.catalog.reduce((a, d) => a + (d.indicators || []).filter(i => i.has_data).length, 0);
+          b.textContent = `Core Gold (${liv}/${tot})`;
+        }
       });
+
+      const allRows = [];
+      if (state.healthView === 'standalone' && CATALOG_VIEWS?.standalone) {
+        CATALOG_VIEWS.standalone.forEach(item => {
+          const statusKey = !item.has_data ? 'missing' : (item.is_stale ? 'stale' : 'fresh');
+          allRows.push({
+            id: item.id,
+            slug: item.domain_slug,
+            domain: item.domain_short || item.domain,
+            name: item.name,
+            sub: item.source || item.original_group || '',
+            source_url: item.source_url || '',
+            has_data: item.has_data,
+            obs_count: item.obs_count || 0,
+            history_span: item.history_span || '—',
+            obs_date: item.obs_date,
+            obs_date_short: item.obs_date_short || '—',
+            data_age_days: item.data_age_days,
+            statusKey,
+            statusLabel: statusKey === 'fresh' ? 'Live · Fresh' : (statusKey === 'stale' ? 'Live · Stale' : 'Pending'),
+            onClickJs: `state.activeDomain='${esc(item.domain_slug === 'landing' ? 'domain_9' : item.domain_slug)}'; state.domainSubPage='standalone'; state.standaloneFilter='all'; state.standaloneSearch=''; state.activeStandaloneByDomain[state.activeDomain]='${esc(item.id)}'; switchPage('domains');`
+          });
+        });
+      } else if (state.healthView === 'consolidated' && CATALOG_VIEWS?.consolidated) {
+        CATALOG_VIEWS.consolidated.forEach(item => {
+          const statusKey = !item.has_data ? 'missing' : (item.is_stale ? 'stale' : 'fresh');
+          allRows.push({
+            id: item.id,
+            slug: item.domain_slug,
+            domain: `${item.tier_code} · ${item.domain_short || item.domain}`,
+            name: item.name,
+            sub: `${item.constituent_live}/${item.constituent_total} live constituents`,
+            source_url: item.source_url || '',
+            has_data: item.has_data,
+            obs_count: item.obs_count || 0,
+            history_span: item.history_span || '—',
+            obs_date: item.obs_date,
+            obs_date_short: item.obs_date_short || '—',
+            data_age_days: item.data_age_days,
+            statusKey,
+            statusLabel: statusKey === 'fresh' ? 'Live · Fresh' : (statusKey === 'stale' ? 'Live · Stale' : 'Pending'),
+            onClickJs: `state.activeDomain='${esc(item.domain_slug === 'landing' ? 'domain_9' : item.domain_slug)}'; state.domainSubPage='consolidated'; state.activeConsolidatedByDomain[state.activeDomain]='${esc(item.id)}'; switchPage('domains');`
+          });
+        });
+      } else {
+        (DOM_INDEXES?.catalog || []).forEach(d => {
+          const cleanDom = d.domain.replace(/^\d+\.\s*/, '');
+          (d.indicators || []).forEach(ind => {
+            const statusKey = !ind.has_data ? 'missing' : (ind.is_stale ? 'stale' : 'fresh');
+            allRows.push({
+              id: ind.indicator_id,
+              slug: d.slug,
+              domain: cleanDom,
+              name: ind.display_name,
+              sub: ind.primary_source || '',
+              source_url: ind.source_url || '',
+              has_data: ind.has_data,
+              obs_count: ind.obs_count || 0,
+              history_span: ind.history_span || (ind.has_data ? `${ind.obs_count || 0} obs` : '—'),
+              obs_date: ind.obs_date,
+              obs_date_short: ind.obs_date_short || '—',
+              data_age_days: ind.data_age_days,
+              statusKey,
+              statusLabel: statusKey === 'fresh' ? 'Live · Fresh' : (statusKey === 'stale' ? 'Live · Stale' : `No Live Data (${ind.pipeline_status})`),
+              onClickJs: `state.activeDomain='${esc(d.slug)}'; state.domainSubPage='studio'; state.activeIndByDomain['${esc(d.slug)}']='${esc(ind.indicator_id)}'; switchPage('domains');`
+            });
+          });
+        });
+      }
 
       const q = (state.healthSearch || '').trim().toLowerCase();
       const filtered = allRows.filter(r => {
         if (state.healthDomain !== 'all' && r.slug !== state.healthDomain) return false;
         if (state.healthStatus !== 'all' && r.statusKey !== state.healthStatus) return false;
         if (q) {
-          const hay = `${r.ind.display_name} ${r.ind.indicator_id} ${r.domain} ${r.ind.primary_source} ${r.ind.source_url || ''}`.toLowerCase();
+          const hay = `${r.name} ${r.id} ${r.domain} ${r.sub} ${r.source_url || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -2993,20 +3089,22 @@
       const freshCnt = allRows.filter(r => r.statusKey === 'fresh').length;
       const staleCnt = allRows.filter(r => r.statusKey === 'stale').length;
       const missCnt = allRows.filter(r => r.statusKey === 'missing').length;
+      const liveCnt = freshCnt + staleCnt;
+      const deepCnt = allRows.filter(r => r.has_data && r.obs_count >= 60).length;
       document.getElementById('healthTrackerSummary').textContent =
-        `Showing ${filtered.length} of ${allRows.length} indicators · ${freshCnt} fresh · ${staleCnt} stale · ${missCnt} pending · Last refreshed ${LANDING?.meta?.generated_at_ist || ''}`;
+        `Showing ${filtered.length} of ${allRows.length} indicators · ${liveCnt} live (${freshCnt} fresh · ${staleCnt} stale · ${deepCnt} with 60+ obs) · ${missCnt} pending · Last refreshed ${CATALOG_VIEWS?.generated_at_ist || LANDING?.meta?.generated_at_ist || ''}`;
 
       const statusBadge = r => {
         if (r.statusKey === 'fresh') return `<span class="chip chip-pos">Live · Fresh</span>`;
         if (r.statusKey === 'stale') return `<span class="chip chip-stale">⚠ Live · Stale</span>`;
-        return `<span class="chip chip-warn">No Live Data (${esc(r.ind.pipeline_status)})</span>`;
+        return `<span class="chip chip-warn">${esc(r.statusLabel)}</span>`;
       };
 
       const linkCell = url => {
         if (!url) return '<span class="muted">—</span>';
         if (url.startsWith('http://') || url.startsWith('https://')) {
-          const shortHost = url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 44);
-          return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:none; font-weight:500;" title="${esc(url)}">${esc(shortHost)}${url.replace(/^https?:\/\/(www\.)?/, '').length > 44 ? '…' : ''} ↗</a>`;
+          const shortHost = url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 42);
+          return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:none; font-weight:500;" title="${esc(url)}">${esc(shortHost)}${url.replace(/^https?:\/\/(www\.)?/, '').length > 42 ? '…' : ''} ↗</a>`;
         }
         return `<code class="muted" style="font-size:11px;">${esc(url)}</code>`;
       };
@@ -3017,6 +3115,7 @@
             <th>Indicator</th>
             <th>Data Related To</th>
             <th>Extracted From (Link)</th>
+            <th class="num">History</th>
             <th class="num">Last Updated Date</th>
             <th>Status</th>
           </tr>
@@ -3024,27 +3123,31 @@
         <tbody>${filtered.length ? filtered.map(r => `
           <tr>
             <td>
-              <button class="domain-name-btn" style="font-size:12.5px;" onclick="state.activeDomain='${esc(r.slug)}'; state.domainSubPage='studio'; state.activeIndByDomain['${esc(r.slug)}']='${esc(r.ind.indicator_id)}'; switchPage('domains');">${esc(r.ind.display_name)}</button>
+              <button class="domain-name-btn" style="font-size:12.5px;" onclick="${r.onClickJs}">${esc(r.name)}</button>
             </td>
             <td>
               <div style="font-weight:500;">${esc(r.domain)}</div>
-              <div class="muted" style="font-size:11px;">${esc(r.ind.primary_source)}</div>
+              <div class="muted" style="font-size:11px;">${esc(r.sub)}</div>
             </td>
-            <td>${linkCell(r.ind.source_url)}</td>
-            <td class="num">${r.ind.has_data ? esc(fmtAgeText(r.ind.obs_date_short, r.ind.data_age_days)) : '<span class="muted">—</span>'}</td>
+            <td>${linkCell(r.source_url)}</td>
+            <td class="num">${r.has_data ? `<span style="font-weight:500;">${r.obs_count} obs</span> <span class="muted" style="font-size:11px;">· ${esc(r.history_span)}</span>` : '<span class="muted">—</span>'}</td>
+            <td class="num">${r.has_data ? esc(fmtAgeText(r.obs_date_short, r.obs_date || r.data_age_days)) : '<span class="muted">—</span>'}</td>
             <td>${statusBadge(r)}</td>
-          </tr>`).join('') : '<tr><td colspan="5" class="muted" style="text-align:center; padding:18px;">No indicators match your filter.</td></tr>'}
+          </tr>`).join('') : '<tr><td colspan="6" class="muted" style="text-align:center; padding:18px;">No indicators match your filter.</td></tr>'}
         </tbody>`;
 
       TABLE_DATA['ind-health'] = {
-        headers: ['Indicator', 'Domain', 'Primary Source', 'Extracted From (Link)', 'Last Updated Date', 'Status'],
+        headers: ['ID', 'Indicator', 'Domain', 'Primary Source', 'Extracted From (Link)', 'Obs Count', 'History Span', 'Last Updated Date', 'Status'],
         rows: filtered.map(r => [
-          r.ind.display_name,
+          r.id,
+          r.name,
           r.domain,
-          r.ind.primary_source,
-          r.ind.source_url || '',
-          r.ind.has_data ? fmtAgeText(r.ind.obs_date_short, r.ind.data_age_days) : '—',
-          r.statusKey === 'fresh' ? 'Live · Fresh' : (r.statusKey === 'stale' ? 'Live · Stale' : `No Live Data (${r.ind.pipeline_status})`)
+          r.sub,
+          r.source_url || '',
+          r.has_data ? r.obs_count : 0,
+          r.history_span,
+          r.has_data ? fmtAgeText(r.obs_date_short, r.obs_date || r.data_age_days) : '—',
+          r.statusLabel
         ])
       };
     }
@@ -3219,6 +3322,11 @@
     document.getElementById('tactical5yToggle').addEventListener('change', e => { state.tactical5y = e.target.checked; renderCurrentPage(); });
     document.getElementById('healthSearchInput').addEventListener('input', e => { state.healthSearch = e.target.value; renderRisks(); });
     document.getElementById('healthDomainFilter').addEventListener('change', e => { state.healthDomain = e.target.value; renderRisks(); });
+    document.querySelectorAll('#healthViewFilter .seg-btn').forEach(b => b.addEventListener('click', () => {
+      state.healthView = b.dataset.hv;
+      document.querySelectorAll('#healthViewFilter .seg-btn').forEach(x => x.classList.toggle('active', x === b));
+      renderRisks();
+    }));
     document.querySelectorAll('#healthStatusFilter .seg-btn').forEach(b => b.addEventListener('click', () => {
       state.healthStatus = b.dataset.hs;
       document.querySelectorAll('#healthStatusFilter .seg-btn').forEach(x => x.classList.toggle('active', x === b));

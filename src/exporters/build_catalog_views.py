@@ -712,6 +712,99 @@ def _compute_composite_zscore(
     return [d.strftime("%Y-%m-%d") for d in comp.index], [round(float(v), 3) for v in comp.values]
 
 
+SOURCE_PORTAL_HINTS: tuple[tuple[str, str], ...] = (
+    ("mospi", "https://api.mospi.gov.in/"),
+    ("esankhyiki", "https://api.mospi.gov.in/"),
+    ("plfs", "https://api.mospi.gov.in/"),
+    ("eai", "https://eaindustry.nic.in/"),
+    ("dpiit", "https://eaindustry.nic.in/"),
+    ("labour bureau", "https://labourbureau.gov.in/"),
+    ("rbi", "https://www.rbi.org.in/"),
+    ("fbil", "https://www.fbil.org.in/"),
+    ("ccil", "https://www.ccilindia.com/"),
+    ("cga", "https://cga.nic.in/"),
+    ("gst", "https://www.gst.gov.in/"),
+    ("cag", "https://cag.gov.in/"),
+    ("nse", "https://www.nseindia.com/"),
+    ("nifty", "https://www.niftyindices.com/"),
+    ("amfi", "https://www.amfiindia.com/"),
+    ("nsdl", "https://www.fpi.nsdl.co.in/"),
+    ("sebi", "https://www.sebi.gov.in/"),
+    ("cdsl", "https://www.cdslindia.com/"),
+    ("ppac", "https://ppac.gov.in/"),
+    ("grid-india", "https://grid-india.in/"),
+    ("posoco", "https://grid-india.in/"),
+    ("praapti", "https://praapti.in/"),
+    ("parivesh", "https://parivesh.nic.in/"),
+    ("vahan", "https://vahan.parivahan.gov.in/"),
+    ("siam", "https://www.siam.in/"),
+    ("dgca", "https://www.dgca.gov.in/"),
+    ("aai", "https://www.aai.aero/"),
+    ("npci", "https://www.npci.org.in/"),
+    ("cwc", "https://cwc.gov.in/"),
+    ("fci", "https://fci.gov.in/"),
+    ("agmarknet", "https://agmarknet.gov.in/"),
+    ("consumer affairs", "https://fcainfoweb.nic.in/"),
+    ("imd", "https://mausam.imd.gov.in/"),
+    ("moci", "https://tradestat.commerce.gov.in/"),
+    ("dgtr", "https://www.dgtr.gov.in/"),
+    ("trai", "https://www.trai.gov.in/"),
+    ("irdai", "https://irdai.gov.in/"),
+    ("ibbi", "https://ibbi.gov.in/"),
+    ("cea", "https://npp.gov.in/"),
+    ("sbi", "https://sbi.co.in/"),
+    ("world bank", "https://data.worldbank.org/"),
+    ("fred", "https://fred.stlouisfed.org/"),
+    ("imf", "https://www.imf.org/"),
+    ("crisil", "https://www.crisilratings.com/"),
+    ("naukri", "https://www.naukri.com/"),
+    ("s&p global", "https://www.pmi.spglobal.com/"),
+)
+
+
+def _infer_source_url(
+    source_ref: str,
+    source_text: str,
+    silver_urls: dict[str, str],
+    gold_urls: dict[str, str],
+) -> str:
+    if source_ref:
+        tbl, _, key = source_ref.partition(":")
+        primary_key = key.split("|")[0]
+        if tbl == "gold" and primary_key in gold_urls:
+            return gold_urls[primary_key]
+        if primary_key in silver_urls:
+            return silver_urls[primary_key]
+    low = (source_text or "").lower()
+    for kw, url in SOURCE_PORTAL_HINTS:
+        if kw in low:
+            return url
+    return ""
+
+
+def _infer_is_stale(dates: list[str], age_days: int | None, gold_stale: bool | None = None) -> bool:
+    if gold_stale is not None:
+        return bool(gold_stale)
+    if age_days is None:
+        return False
+    if len(dates) >= 2:
+        try:
+            gap = (dt.date.fromisoformat(dates[-1]) - dt.date.fromisoformat(dates[-2])).days
+            if gap >= 250:  # Annual
+                return age_days > 430
+            if gap >= 150:  # Half-yearly
+                return age_days > 230
+            if gap >= 70:  # Quarterly
+                return age_days > 140
+            if gap >= 20:  # Monthly
+                return age_days > 65
+            if gap >= 10:  # Fortnightly
+                return age_days > 35
+        except ValueError:
+            pass
+    return age_days > 45
+
+
 def export_catalog_views(
     store: MacroStore,
     *,
@@ -726,6 +819,46 @@ def export_catalog_views(
     wb = openpyxl.load_workbook(workbook_path, data_only=True)
     s2 = wb["Indicators Master List"]
     s3 = wb["Composite Indicators"]
+
+    # Preload live source URLs & Gold staleness from DuckDB for Data Health Tracker
+    silver_urls: dict[str, str] = {}
+    try:
+        for sid_db, surl in store.con.execute(
+            """
+            SELECT series_id, MAX(source_url)
+            FROM fact_observations
+            WHERE source_url IS NOT NULL AND source_url <> ''
+            GROUP BY 1
+            """
+        ).fetchall():
+            if sid_db and surl:
+                silver_urls[str(sid_db)] = str(surl)
+    except Exception:
+        pass
+
+    gold_urls: dict[str, str] = {}
+    gold_stale_map: dict[str, bool] = {}
+    try:
+        for iid, surl in store.con.execute(
+            "SELECT indicator_id, source_url FROM dim_series WHERE source_url IS NOT NULL AND source_url <> ''"
+        ).fetchall():
+            if iid and surl:
+                gold_urls[str(iid)] = str(surl)
+        for iid, stale in store.con.execute(
+            """
+            SELECT indicator_id, is_stale
+            FROM (
+                SELECT indicator_id, is_stale,
+                       ROW_NUMBER() OVER (PARTITION BY indicator_id ORDER BY obs_date DESC) AS rn
+                FROM fact_indicators_gold
+            )
+            WHERE rn = 1
+            """
+        ).fetchall():
+            if iid is not None:
+                gold_stale_map[str(iid)] = bool(stale)
+    except Exception:
+        pass
 
     today = dt.date.today()
     standalone_items: list[dict[str, Any]] = []
@@ -747,16 +880,24 @@ def export_catalog_views(
         vals: list[float] = []
         unit_type, dec = "num", 2
         source_ref = ""
+        gold_stale: bool | None = None
         if spec:
             tbl, key, transform, unit_type, dec, base_yr = spec
             dates, vals = _load_series_df(store, tbl, key, transform, base_yr)
             has_data = bool(dates and vals)
             source_ref = f"{tbl}:{key}"
+            if tbl == "gold" and key in gold_stale_map:
+                gold_stale = gold_stale_map[key]
 
         latest_val = vals[-1] if has_data else None
+        min_date = dates[0] if has_data else None
         obs_date = dates[-1] if has_data else None
         obs_short = dt.date.fromisoformat(obs_date).strftime("%d %b %y") if obs_date else "—"
         age_days = max(0, (today - dt.date.fromisoformat(obs_date)).days) if obs_date else None
+        history_span = f"{min_date[:4]}–{obs_date[:4]}" if (min_date and obs_date) else "—"
+        is_stale = _infer_is_stale(dates, age_days, gold_stale=gold_stale) if has_data else False
+        source_text = str(row[4] or "").strip()
+        source_url = _infer_source_url(source_ref, source_text, silver_urls, gold_urls)
         mom, yoy, short_dir = _compute_mom_yoy(dates, vals, unit_type, dec) if has_data else (
             {"text": "—", "dir": "flat", "ref": "No live feed"},
             {"text": "—", "dir": "flat", "ref": "No live feed"},
@@ -775,15 +916,19 @@ def export_catalog_views(
             "original_group": orig_group,
             "name": name,
             "construction": str(row[3] or "").strip(),
-            "source": str(row[4] or "").strip(),
+            "source": source_text,
+            "source_url": source_url,
             "access_method": str(row[5] or "").strip(),
             "why_good": str(row[6] or "").strip(),
             "has_data": has_data,
             "source_ref": source_ref,
             "obs_count": len(dates),
+            "min_date": min_date,
+            "history_span": history_span,
             "obs_date": obs_date,
             "obs_date_short": obs_short,
             "data_age_days": age_days,
+            "is_stale": is_stale,
             "unit_type": unit_type,
             "value_latest": round(latest_val, 4) if latest_val is not None else None,
             "formatted_value": _format_val(latest_val, unit_type, dec) if has_data else "—",
@@ -844,9 +989,16 @@ def export_catalog_views(
             series_payload[cid] = {"dates": c_dates, "values": c_vals}
 
         latest_val = c_vals[-1] if has_data else None
+        min_date = c_dates[0] if has_data else None
         obs_date = c_dates[-1] if has_data else None
         obs_short = dt.date.fromisoformat(obs_date).strftime("%d %b %y") if obs_date else "—"
         age_days = max(0, (today - dt.date.fromisoformat(obs_date)).days) if obs_date else None
+        history_span = f"{min_date[:4]}–{obs_date[:4]}" if (min_date and obs_date) else "—"
+        is_stale = _infer_is_stale(c_dates, age_days) if has_data else False
+        first_url = next(
+            (by_norm.get(_norm(x["standalone_name"]), {}).get("source_url", "") for x in linked_c if x["has_data"]),
+            "",
+        )
         mom, yoy, short_dir = _compute_mom_yoy(c_dates, c_vals, "zscore", 2) if has_data else (
             {"text": "—", "dir": "flat", "ref": "No live constituents"},
             {"text": "—", "dir": "flat", "ref": "No live constituents"},
@@ -871,9 +1023,13 @@ def export_catalog_views(
                 "constituent_live": live_c,
                 "has_data": has_data,
                 "obs_count": len(c_dates),
+                "min_date": min_date,
+                "history_span": history_span,
                 "obs_date": obs_date,
                 "obs_date_short": obs_short,
                 "data_age_days": age_days,
+                "is_stale": is_stale,
+                "source_url": first_url,
                 "unit_type": "zscore",
                 "value_latest": round(latest_val, 3) if latest_val is not None else None,
                 "formatted_value": _format_val(latest_val, "zscore", 2) if has_data else "—",
