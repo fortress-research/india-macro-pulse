@@ -129,3 +129,33 @@ def test_dashboard_html_has_no_active_synthetic_generators() -> None:
     assert "genFirstPrint(" not in html, "Synthetic genFirstPrint() must not exist in dist/index.html"
     assert "./data/landing.json" in html
     assert "./data/domains/" in html
+    assert "./data/catalog_views.json" in html
+    assert "./data/catalog_series.json" in html
+
+
+def test_catalog_views_standalone_and_consolidated_integrity(tmp_path: Path) -> None:
+    if not LIVE_DB_PATH.exists():
+        pytest.skip("Live data/macro.duckdb not yet populated")
+
+    store = MacroStore(LIVE_DB_PATH)
+    try:
+        written = export_all(store, out_dir=tmp_path, house_views_path=HOUSE_VIEWS_PATH)
+    finally:
+        store.close()
+
+    assert "catalog_views" in written
+    assert "catalog_series" in written
+    views = _strict_load_json(tmp_path / "catalog_views.json")
+    series = _strict_load_json(tmp_path / "catalog_series.json")
+    assert views["counts"]["standalone_total"] == 359
+    assert views["counts"]["consolidated_total"] == 97
+    assert views["counts"]["tier_1"] == 13
+    assert views["counts"]["tier_2"] == 11
+    assert views["counts"]["tier_3"] == 73
+    assert views["counts"]["standalone_live"] > 100
+    assert views["counts"]["consolidated_live"] > 50
+    # Every live indicator must have matching non-empty date/value arrays
+    for item in views["standalone"] + views["consolidated"]:
+        if item["has_data"]:
+            ser = series.get(item["id"])
+            assert ser and len(ser["dates"]) == len(ser["values"]) and len(ser["dates"]) >= 1

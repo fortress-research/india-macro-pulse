@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import logging
 import math
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ from src.transforms.composites import (
     compute_risk_watchlist,
 )
 
+logger = logging.getLogger(__name__)
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 DEFAULT_HOUSE_VIEWS_PATH = Path("config/house_views.yaml")
@@ -1281,6 +1283,14 @@ def export_all(
         encoding="utf-8",
     )
     written_paths["domain_indexes"] = dom_idx_path
+
+    # Tier 1C: Export Standalone (359) & Consolidated (97) catalog views for Domain Indexes sub-pages
+    try:
+        from src.exporters.build_catalog_views import export_catalog_views
+
+        written_paths.update(export_catalog_views(store, out_dir=out_dir))
+    except Exception as exc:
+        logger.warning("Skipping catalog_views export: %s", exc)
     return written_paths
 
 

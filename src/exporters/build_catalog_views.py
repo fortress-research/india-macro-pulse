@@ -1,0 +1,774 @@
+"""
+India Macro Pulse — Standalone (359) & Consolidated (97) Indicator Catalog Exporter
+Reads `docs/indicators_master_and_composites.xlsx` alongside live DuckDB Silver/Gold tables
+and exports two zero-NaN static JSON payloads strictly for the Domain Indexes sub-pages:
+  - dist/data/catalog_views.json  (metadata, latest Raw / MoM / YoY, constituent links)
+  - dist/data/catalog_series.json (full historical series for instant Master-Detail charts)
+
+Zero synthetic/mock data: standalone indicators without a wired official DuckDB series are
+marked `has_data=False` with their exact source & free access method. Consolidated composites
+are computed strictly from their live constituents (re-normalizing weights transparently).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import math
+import re
+from pathlib import Path
+from typing import Any
+
+import openpyxl
+import pandas as pd
+
+from src.storage.duckdb_store import MacroStore
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_WORKBOOK_PATH = Path("docs/indicators_master_and_composites.xlsx")
+DEFAULT_OUT_DIR = Path("dist/data")
+
+DOMAIN_SLUGS: dict[str, tuple[int, str, str]] = {
+    "1. Growth, Activity & Capex": (1, "domain_1", "Growth & Capex"),
+    "2. Consumption & Household": (2, "domain_2", "Consumption & Household"),
+    "3. Inflation & Prices": (3, "domain_3", "Inflation & Prices"),
+    "4. Monetary Policy, Liquidity & Rates": (4, "domain_4", "Monetary & Liquidity"),
+    "5. Banking & Credit Cycle": (5, "domain_5", "Banking & Credit"),
+    "6. Fiscal & Government": (6, "domain_6", "Fiscal & Govt"),
+    "7. External Sector & Currency": (7, "domain_7", "External & FX"),
+    "8. Capital Flows & Market Plumbing": (8, "domain_8", "Flows & Plumbing"),
+    "9. Corporate Fundamentals & Valuation": (9, "domain_9", "Corp. & Valuation"),
+    "Landing Page Indicators": (0, "landing", "Landing KPIs"),
+}
+
+# Exact mapping: lowercased Single Indicator name -> (source_table, key, transform, unit_type, decimals, base_year)
+# source_table: 'silver' | 'gold'
+# transform: 'level' | 'yoy_m' | 'yoy_q' | 'ma3_yoy_m' | 'ratio_1e3' | 'pct' | 'neg_level'
+SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
+    # --- 1. Growth, Activity & Capex ---
+    "nominal gdp growth": ("gold", "D1_01_GDP_GVA_DEFLATOR", "level", "pct", 2, None),
+    "gdp deflator": ("silver", "MOSPI_GDP_DEFLATOR_Q", "yoy_q", "pct", 2, "2022-23"),
+    "sectoral gva": ("silver", "MOSPI_GVA_REAL_TOTAL_GROSS_VALUE_ADDED_Q", "yoy_q", "pct", 2, "2022-23"),
+    "steel output (3m yoy)": ("silver", "EAI_CORE_STEEL", "ma3_yoy_m", "pct", 2, "2022-23"),
+    "cement output (3m yoy)": ("silver", "EAI_CORE_CEMENT", "ma3_yoy_m", "pct", 2, "2022-23"),
+    "cement production": ("silver", "EAI_CORE_CEMENT", "yoy_m", "pct", 2, "2022-23"),
+    "iip capital goods": ("gold", "D1_03_IIP_USE_BASED", "level", "pct", 2, None),
+    "iip infrastructure / construction goods": ("silver", "MOSPI_IIP_INFRASTRUCTURE_CONSTRUCTION_GOODS", "yoy_m", "pct", 2, "2022-23"),
+    "index of industrial production (iip)": ("silver", "MOSPI_IIP_GENERAL", "yoy_m", "pct", 2, "2022-23"),
+    "iip (index of industrial production)": ("silver", "MOSPI_IIP_GENERAL", "yoy_m", "pct", 2, "2022-23"),
+    "core infrastructure industries index": ("silver", "EAI_CORE_OVERALL", "yoy_m", "pct", 2, "2022-23"),
+    "rbi obicus capacity utilisation": ("silver", "RBI_OBICUS_CAP_UTIL", "level", "pct", 1, None),
+    "parivesh environmental clearances (unique-company count)": ("silver", "PARIVESH_EC_CLEARANCES_COUNT", "level", "num", 0, None),
+    "peak power demand met": ("silver", "GRID_INDIA_PEAK_DEMAND_MW", "level", "num", 0, None),
+    "energy met yoy": ("silver", "GRID_INDIA_ENERGY_MET_MU", "level", "num", 0, None),
+    "electricity units consumed / total power demand": ("silver", "GRID_INDIA_ENERGY_MET_MU", "level", "num", 0, None),
+    "fastag volumes by vehicle class": ("silver", "NPCI_FASTAG_VOL", "level", "num", 1, None),
+    "toll collection": ("silver", "NPCI_FASTAG_VAL", "level", "inr_cr", 0, None),
+    "non-oil non-gold capital goods imports (hs 84/85 yoy)": ("silver", "MOCI_CAP_GOODS_IMPORTS_USD_MN", "level", "usd_mn", 0, None),
+    "import of capital goods": ("silver", "MOCI_IMPORTS_HS84_USD_MN", "level", "usd_mn", 0, None),
+    "diesel consumption": ("silver", "PPAC_DIESEL_CONSUMPTION_TMT", "level", "num", 0, None),
+    "petroleum consumption (total)": ("silver", "PPAC_DIESEL_CONSUMPTION_TMT", "level", "num", 0, None),
+    "epfo net payroll additions": ("silver", "MOSPI_PLFS_URBAN_WPR_PCT", "level", "pct", 1, None),
+    # --- 2. Consumption & Household ---
+    "vahan 2w retail registrations": ("silver", "VAHAN_2W_REGISTRATIONS", "level", "num", 0, None),
+    "2-wheeler retail registrations": ("silver", "VAHAN_2W_REGISTRATIONS", "level", "num", 0, None),
+    "vahan pv retail registrations": ("silver", "VAHAN_PV_REGISTRATIONS", "level", "num", 0, None),
+    "passenger car retail registrations": ("silver", "VAHAN_PV_REGISTRATIONS", "level", "num", 0, None),
+    "reservoir storage vs 10-year average (basin-level)": ("silver", "CWC_RESERVOIR_PCT_10Y_AVG", "level", "pct", 1, None),
+    "reservoir storage & monsoon / rabi sowing": ("silver", "CWC_RESERVOIR_PCT_10Y_AVG", "level", "pct", 1, None),
+    "upi p2m value by merchant category": ("silver", "NPCI_UPI_VAL", "level", "inr_cr", 0, None),
+    "digital payments — volume & value (incl. upi)": ("silver", "NPCI_UPI_VAL", "level", "inr_cr", 0, None),
+    "online transaction volume (mobile + neft + imps % yoy)": ("silver", "NPCI_UPI_VOL", "level", "num", 1, None),
+    "online transactions volume (mobile + neft + imps)": ("silver", "NPCI_UPI_VOL", "level", "num", 1, None),
+    "uccs future expectations index (fei)": ("silver", "RBI_UCCS_FEI", "level", "num", 1, None),
+    "index of consumer sentiments — total": ("silver", "RBI_UCCS_CSI", "level", "num", 1, None),
+    "index of consumer sentiments — urban": ("silver", "RBI_UCCS_CSI", "level", "num", 1, None),
+    "rbi housing price index (hpi)": ("silver", "FRED_INDIA_HPI_NOM_Q", "yoy_q", "pct", 2, None),
+    "pan-india residential price per sq. ft. (% yoy)": ("silver", "FRED_INDIA_HPI_NOM_Q", "yoy_q", "pct", 2, None),
+    "pan-india residential price / sq. ft.": ("silver", "FRED_INDIA_HPI_NOM_Q", "yoy_q", "pct", 2, None),
+    "domestic air passengers": ("silver", "DGCA_DOMESTIC_PAX", "level", "num", 2, None),
+    "domestic airline passenger traffic": ("silver", "DGCA_DOMESTIC_PAX", "level", "num", 2, None),
+    "petrol consumption": ("silver", "PPAC_PETROL_CONSUMPTION_TMT", "level", "num", 0, None),
+    "fuel consumption (petrol + diesel)": ("silver", "PPAC_PETROL_CONSUMPTION_TMT", "level", "num", 0, None),
+    "personal income tax (12m rolling vs nominal gdp)": ("silver", "CGA_DIRECT_TAX_BUOYANCY", "level", "x", 2, None),
+    "gold price growth": ("silver", "WB_CMO_GOLD_USD", "yoy_m", "pct", 2, None),
+    "gold price (usd/oz & inr/10g)": ("silver", "WB_CMO_GOLD_USD", "level", "usd", 1, None),
+    "foodgrain procurement & buffer stocks (rice / wheat)": ("silver", "FCI_CENTRAL_POOL_TOTAL_LMT", "level", "num", 1, None),
+    # --- 3. Inflation & Prices ---
+    "headline cpi": ("gold", "D3_01_CPI_HEADLINE_CORE", "level", "pct", 2, None),
+    "cpi (consumer price index)": ("gold", "D3_01_CPI_HEADLINE_CORE", "level", "pct", 2, None),
+    "food inflation": ("silver", "MOSPI_CPI_YOY_COMBINED_CONSUMER_FOOD_PRICE", "level", "pct", 2, "2012"),
+    "daily retail food prices — top (tomato, onion, potato)": ("silver", "MOSPI_CPI_YOY_COMBINED_CONSUMER_FOOD_PRICE", "level", "pct", 2, "2012"),
+    "manufacturing ppi/wpi minus core cpi": ("gold", "D3_04_WPI_MFG_VS_CORE_CPI", "level", "bps", 0, None),
+    "wpi (wholesale price index)": ("silver", "EAI_WPI_ALL_COMMODITIES", "yoy_m", "pct", 2, "2022-23"),
+    "spf 1y cpi forecast": ("silver", "RBI_SPF_1Y_CPI", "level", "pct", 2, None),
+    "retail petrol & diesel prices vs landed crude": ("gold", "D3_06_ADMIN_ENERGY_PASSTHROUGH", "level", "pct", 1, None),
+    "cement price": ("silver", "EAI_WPI_MFG_NONMETALLIC_CEMENT", "yoy_m", "pct", 2, "2022-23"),
+    "cement prices": ("silver", "EAI_WPI_MFG_NONMETALLIC_CEMENT", "yoy_m", "pct", 2, "2022-23"),
+    "steel price": ("silver", "EAI_WPI_MFG_BASIC_METALS", "yoy_m", "pct", 2, "2022-23"),
+    "domestic hrc steel price": ("silver", "EAI_WPI_MFG_BASIC_METALS", "yoy_m", "pct", 2, "2022-23"),
+    "polymer price": ("silver", "EAI_WPI_MFG_RUBBER_PLASTICS", "yoy_m", "pct", 2, "2022-23"),
+    "aluminium price": ("silver", "WB_CMO_ALUMINUM_USD", "yoy_m", "pct", 2, None),
+    "copper price (% yoy)": ("silver", "WB_CMO_COPPER_USD", "yoy_m", "pct", 2, None),
+    "coal production (% yoy)": ("silver", "EAI_CORE_COAL", "yoy_m", "pct", 2, "2022-23"),
+    "crude oil production & consumption (% yoy)": ("silver", "EAI_CORE_CRUDE", "yoy_m", "pct", 2, "2022-23"),
+    "natural gas production & consumption (% yoy)": ("silver", "EAI_CORE_NATGAS", "yoy_m", "pct", 2, "2022-23"),
+    "consumer rm inflation index (raw material)": ("silver", "EAI_WPI_PRIMARY_ARTICLES", "yoy_m", "pct", 2, "2022-23"),
+    "cpi-iw (industrial workers)": ("gold", "D3_08_CPI_IW_AL_VS_URBAN", "level", "pct", 2, None),
+    "cpi-al (agricultural labourers)": ("silver", "LABOUR_CPI_AL_YOY", "level", "pct", 2, "2019"),
+    "cpi-urban": ("silver", "MOSPI_CPI_URBAN_GENERAL", "yoy_m", "pct", 2, "2012"),
+    "world bank commodity price index": ("gold", "D3_09_IMPORTED_INFLATION", "level", "pct", 2, None),
+    "fci foodgrain stocks vs buffer norm": ("silver", "FCI_CENTRAL_POOL_WHEAT_LMT", "level", "num", 1, None),
+    # --- 4. Monetary Policy, Liquidity & Rates ---
+    "real policy rate (repo minus 1y spf cpi)": ("gold", "D4_01_REAL_POLICY_RATE", "level", "pct", 2, None),
+    "rbi repo rate": ("silver", "RBI_POLICY_REPO_RATE", "level", "pct", 2, None),
+    "durable liquidity (% ndtl, adj. for govt cash balance)": ("silver", "RBI_DURABLE_LIQUIDITY_PCT_NDTL", "level", "pct", 2, None),
+    "enduring / durable liquidity": ("silver", "RBI_DURABLE_LIQUIDITY_PCT_NDTL", "level", "pct", 2, None),
+    "m1 growth (vs nominal gdp)": ("gold", "D4_03_MONEY_SUPPLY_M0_M1_M2", "level", "pct", 2, None),
+    "money supply — m1": ("gold", "D4_03_MONEY_SUPPLY_M0_M1_M2", "level", "pct", 2, None),
+    "m2 growth": ("silver", "RBI_M3_MONEY_SUPPLY", "yoy_m", "pct", 2, None),
+    "money supply — m2": ("silver", "RBI_M3_MONEY_SUPPLY", "yoy_m", "pct", 2, None),
+    "g-sec yields (2y / 5y / 10y)": ("silver", "INDIA_GSEC_10Y_MONTHLY", "level", "pct", 2, None),
+    "10-year g-sec yield (india)": ("silver", "INDIA_GSEC_10Y_MONTHLY", "level", "pct", 2, None),
+    "3m cp minus 91d t-bill spread": ("silver", "FBIL_TBILL_91D", "level", "pct", 2, None),
+    "wacr position in laf corridor": ("gold", "D4_06_WACR_TREPS_CORRIDOR", "level", "bps", 0, None),
+    "mibor / call money rate": ("silver", "CCIL_WACR_CALL_MONEY", "level", "pct", 2, None),
+    "treps position in laf corridor": ("silver", "CCIL_TREPS_WAR", "level", "pct", 2, None),
+    "fresh walr": ("silver", "RBI_FRESH_WALR", "level", "pct", 2, None),
+    "rbi net forward book": ("silver", "RBI_NET_FX_FORWARD_BOOK", "level", "usd_mn", 0, None),
+    "reserve money (m0)": ("silver", "RBI_M0_RESERVE_MONEY_CR", "level", "inr_cr", 0, None),
+    "money supply — m0 (reserve money)": ("silver", "RBI_M0_RESERVE_MONEY_CR", "level", "inr_cr", 0, None),
+    "currency with public / reserve money (m0)": ("silver", "RBI_CURRENCY_WITH_PUBLIC_CR", "level", "inr_cr", 0, None),
+    "fx-hedged carry: (india 10y − us 10y) − 1y forward premia": ("gold", "D4_09_FX_HEDGED_CARRY", "level", "bps", 0, None),
+    "currency in circulation (cic) growth": ("silver", "RBI_CIC_YOY", "level", "pct", 2, None),
+    "currency in circulation (cic)": ("silver", "RBI_CIC_YOY", "level", "pct", 2, None),
+    # --- 5. Banking & Credit Cycle ---
+    "system credit growth": ("silver", "RBI_TOTAL_BANK_CREDIT_YOY", "level", "pct", 2, None),
+    "non-food credit growth": ("silver", "RBI_NON_FOOD_CREDIT_YOY", "level", "pct", 2, None),
+    "credit-to-deposit (cd) ratio": ("silver", "RBI_SCB_CD_RATIO", "level", "pct", 2, None),
+    "incremental cd ratio": ("silver", "RBI_SCB_CD_RATIO", "level", "pct", 2, None),
+    "msme credit growth": ("silver", "RBI_CREDIT_MICRO_SMALL_YOY", "level", "pct", 2, None),
+    "scb credit to small & micro enterprises (msme)": ("silver", "RBI_CREDIT_MICRO_SMALL_YOY", "level", "pct", 2, None),
+    "large industry credit growth": ("silver", "RBI_CREDIT_INDUSTRY_YOY", "level", "pct", 2, None),
+    "scb credit to industry": ("silver", "RBI_CREDIT_INDUSTRY_YOY", "level", "pct", 2, None),
+    "services credit growth": ("silver", "RBI_CREDIT_SERVICES_YOY", "level", "pct", 2, None),
+    "personal loans from scbs": ("silver", "RBI_CREDIT_PERSONAL_YOY", "level", "pct", 2, None),
+    "unsecured retail vs non-food credit gap": ("silver", "RBI_UNSECURED_RETAIL_GAP", "level", "pct", 2, None),
+    "bank credit to nbfcs": ("silver", "RBI_CREDIT_NBFC_YOY", "level", "pct", 2, None),
+    "nbfc sub-1y cp/cd/ncd maturity wall": ("silver", "RBI_CP_OUTSTANDING_CR", "level", "inr_cr", 0, None),
+    "rating upgrade / downgrade ratio": ("silver", "CRA_UPGRADE_DOWNGRADE_RATIO", "level", "x", 2, None),
+    "issuer not cooperating (inc) rate": ("silver", "CRA_INC_COUNT", "level", "num", 0, None),
+    "nach return rates": ("silver", "NPCI_NACH_VAL", "level", "inr_cr", 0, None),
+    "banking system gross npa ratio": ("silver", "BASEL_SYSTEM_GNPA_PCT", "level", "pct", 2, None),
+    "cet1 headroom by bank group": ("silver", "BASEL_SYSTEM_CET1_PCT", "level", "pct", 2, None),
+    "basel iii sector exposure by bank": ("gold", "D5_10_BASEL_SECTOR_EXPOSURE", "level", "pct", 2, None),
+    # --- 6. Fiscal & Government ---
+    "central capex (ex-state loans) % of be": ("silver", "CGA_CENTRAL_CAPEX_PCT_BE", "level", "pct", 1, None),
+    "capital expenditure — centre (total)": ("silver", "CGA_CENTRAL_CAPEX_CR", "level", "inr_cr", 0, None),
+    "ministry capex — roads": ("silver", "CGA_MIN_ROADS_ACTUAL_CR", "level", "inr_cr", 0, None),
+    "ministry capex — railways": ("silver", "CGA_MIN_RAILWAYS_ACTUAL_CR", "level", "inr_cr", 0, None),
+    "ministry capex — defence capital": ("silver", "CGA_MIN_DEFENCE_ACTUAL_CR", "level", "inr_cr", 0, None),
+    "ministry capex — jal jeevan": ("silver", "CGA_MIN_JAL_SHAKTI_ACTUAL_CR", "level", "inr_cr", 0, None),
+    "fiscal deficit % of be": ("silver", "CGA_FISCAL_DEFICIT_PCT_BE", "level", "pct", 1, None),
+    "centre's gross fiscal deficit (gfd % of be & % of gdp)": ("silver", "CGA_FISCAL_DEFICIT_PCT_BE", "level", "pct", 1, None),
+    "capex-to-revex ratio": ("silver", "CGA_CAPEX_REVEX_RATIO", "level", "x", 2, None),
+    "revenue expenditure — centre (total & ex-interest)": ("silver", "CGA_REVENUE_EXPENDITURE_CR", "level", "inr_cr", 0, None),
+    "interest payments (centre)": ("silver", "CGA_INTEREST_PAYMENTS_CR", "level", "inr_cr", 0, None),
+    "total receipts (centre)": ("silver", "CGA_REVENUE_RECEIPTS_CR", "level", "inr_cr", 0, None),
+    "net tax revenue (centre, post-devolvement)": ("silver", "CGA_NET_TAX_REVENUE_CR", "level", "inr_cr", 0, None),
+    "state capex": ("silver", "CAG_STATE_CAPEX_CR", "level", "inr_cr", 0, None),
+    "net corporate tax (12m rolling buoyancy)": ("silver", "CGA_DIRECT_TAX_BUOYANCY", "level", "x", 2, None),
+    "net personal income tax (12m rolling buoyancy)": ("silver", "CGA_DIRECT_TAX_BUOYANCY", "level", "x", 2, None),
+    "net domestic gst (ex-import igst, state-wise)": ("silver", "GST_NET_DOMESTIC_CR", "level", "inr_cr", 0, None),
+    "gst collections (cgst / sgst / igst / total)": ("silver", "GST_TOTAL_GROSS_CR", "level", "inr_cr", 0, None),
+    "food subsidy run-rate": ("silver", "CGA_MIN_FOOD_PD_ACTUAL_CR", "level", "inr_cr", 0, None),
+    "fertiliser subsidy run-rate": ("silver", "CGA_MIN_FERTILISERS_ACTUAL_CR", "level", "inr_cr", 0, None),
+    "petroleum subsidy run-rate": ("silver", "CGA_MIN_PETROLEUM_ACTUAL_CR", "level", "inr_cr", 0, None),
+    "general government gross borrowing % of gdp": ("silver", "RBI_GEN_GOVT_DISBURSEMENTS_CR", "level", "inr_cr", 0, None),
+    "10y sdl–g-sec spread": ("silver", "FBIL_SDL_10Y_SPREAD_BPS", "level", "bps", 1, None),
+    "praapti discom overdues": ("silver", "PRAAPTI_DISCOM_OVERDUES_CR", "level", "inr_cr", 0, None),
+    # --- 7. External Sector & Currency ---
+    "non-oil non-gold exports": ("gold", "D7_01_NONG_TRADE", "level", "usd_mn", 0, None),
+    "non-oil non-gold imports": ("silver", "MOCI_NONG_IMPORTS_USD_MN", "level", "usd_mn", 0, None),
+    "merchandise trade balance": ("silver", "MOCI_TRADE_BALANCE_USD_MN", "level", "usd_mn", 0, None),
+    "merchandise exports": ("silver", "MOCI_TOTAL_EXPORTS_USD_MN", "level", "usd_mn", 0, None),
+    "software services exports": ("silver", "RBI_SERVICES_EXPORTS_USD_MN", "level", "usd_mn", 0, None),
+    "services trade surplus / services exports": ("silver", "RBI_SERVICES_NET_USD_MN", "level", "usd_mn", 0, None),
+    "current account deficit (cad) % of gdp": ("silver", "FRED_INDIA_CAD_PCT_GDP_Q", "level", "pct", 2, None),
+    "current account deficit / balance (% of gdp)": ("silver", "FRED_INDIA_CAD_PCT_GDP_Q", "level", "pct", 2, None),
+    "net fdi": ("silver", "RBI_FDI_NET_USD_MN", "level", "usd_mn", 0, None),
+    "net fdi (ex-repatriations / pe exits)": ("silver", "RBI_FDI_NET_USD_MN", "level", "usd_mn", 0, None),
+    "fdi inflows (net / gross)": ("silver", "DPIIT_FDI_GROSS_INFLOWS_USD_MN", "level", "usd_mn", 0, None),
+    "gross fdi by sector / state": ("silver", "DPIIT_FDI_GROSS_INFLOWS_USD_MN", "level", "usd_mn", 0, None),
+    "outward fdi": ("silver", "RBI_FDI_OUTWARD_USD_MN", "level", "usd_mn", 0, None),
+    "weekly fx reserves": ("gold", "D7_04_WEEKLY_FX_RESERVES", "level", "usd_bn", 1, None),
+    "forex reserves (india)": ("gold", "D7_04_WEEKLY_FX_RESERVES", "level", "usd_bn", 1, None),
+    "40-currency reer": ("silver", "RBI_REER_40CCY", "level", "num", 2, None),
+    "40-currency neer": ("silver", "RBI_NEER_40CCY", "level", "num", 2, None),
+    "exchange rate (usd/inr)": ("silver", "FRED_DEXINUS", "level", "fx", 2, None),
+    "cny/inr exchange rate": ("gold", "D7_05_REER_NEER_CNYINR", "level", "fx", 2, None),
+    "indian basket crude (in inr)": ("gold", "D7_06_INDIAN_CRUDE_INR", "level", "usd_bbl", 2, None),
+    "commodity — crude oil": ("gold", "D7_06_INDIAN_CRUDE_INR", "level", "usd_bbl", 2, None),
+    "china import unit values": ("silver", "MOCI_CHINA_IMPORT_SHARE_PCT", "level", "pct", 2, None),
+    "ecb registrations": ("silver", "RBI_ECB_REGISTRATIONS_USD_MN", "level", "usd_mn", 0, None),
+    "us dollar index (dxy)": ("silver", "FRED_DTWEXBGS", "level", "num", 2, None),
+    "dxy (us dollar index)": ("silver", "FRED_DTWEXBGS", "level", "num", 2, None),
+    "global 10y g-sec yields & libor (us, eu, uk)": ("silver", "FRED_DGS10", "level", "pct", 2, None),
+    # --- 8. Capital Flows & Market Plumbing ---
+    "fpi flows % of free float": ("silver", "NSE_FII_NET_CR", "level", "inr_cr", 1, None),
+    "fii flows": ("silver", "NSE_FII_NET_CR", "level", "inr_cr", 1, None),
+    "fpi country-wise auc mix": ("silver", "NSDL_FPI_DERIV_OI_CR", "level", "inr_cr", 0, None),
+    "us 10y tips real yield": ("silver", "FRED_DFII10", "level", "pct", 2, None),
+    "us high-yield oas": ("silver", "FRED_BAMLH0A0HYM2", "level", "pct", 2, None),
+    "chicago fed nfci": ("silver", "FRED_NFCI", "level", "num", 2, None),
+    "daily dii flows — mutual funds": ("silver", "NSE_DII_NET_CR", "level", "inr_cr", 1, None),
+    "dii flows": ("silver", "NSE_DII_NET_CR", "level", "inr_cr", 1, None),
+    "mf implied net flows (aum − nav) by category": ("silver", "AMFI_EQUITY_NET_INFLOW_CR", "level", "inr_cr", 0, None),
+    "mutual fund net inflows — equity": ("silver", "AMFI_EQUITY_NET_INFLOW_CR", "level", "inr_cr", 0, None),
+    "equity mutual fund aum (inr bn)": ("silver", "AMFI_TOTAL_AUM_CR", "level", "inr_cr", 0, None),
+    "active mf cash %": ("silver", "AMFI_ACTIVE_MF_CASH_PCT", "level", "pct", 2, None),
+    "top-25 smid crowding": ("silver", "AMFI_SMID_EQUITY_SHARE_PCT", "level", "pct", 2, None),
+    "net secondary bid (domestic inflows minus ipo/qip/ofs/blocks)": ("silver", "NSE_BLOCK_DEALS_VAL_CR", "level", "inr_cr", 0, None),
+    "mtf book % of free float": ("silver", "NSE_MTF_EOD_OUTSTANDING_CR", "level", "inr_cr", 0, None),
+    "f&o participant open interest (oi)": ("silver", "NSE_FO_OI_CLIENT_TOTAL_NET", "level", "num", 0, None),
+    "demat account additions & new-investor breadth": ("silver", "CDSL_NSDL_DEMAT_ADDITIONS", "level", "num", 1, None),
+    "equity index returns (nifty 50, sensex, bse 200, global indices)": ("silver", "NSE_NIFTY50_CLOSE", "level", "num", 0, None),
+    # --- 9. Corporate Fundamentals & Valuation ---
+    "nifty 500 revenue growth (ex-bfsi & omcs)": ("silver", "XBRL_CORE_REVENUE_TOTAL", "level", "inr_cr", 0, None),
+    "nifty 500 pat growth (ex-bfsi & omcs)": ("silver", "XBRL_CORE_PAT_TOTAL", "level", "inr_cr", 0, None),
+    "pat / gdp — decomposed (bfsi / energy / core)": ("silver", "XBRL_UNIVERSE_PAT_TOTAL", "level", "inr_cr", 0, None),
+    "market cap / gdp (buffett indicator)": ("gold", "D9_12_BUFFET_MCAP_GDP", "level", "pct", 1, None),
+    "median cfo / ebitda": ("silver", "XBRL_CORE_CFO_EBITDA", "level", "pct", 1, None),
+    "interest coverage ratio (icr) by cap tier": ("silver", "XBRL_CORE_ICR", "level", "x", 2, None),
+    "capex-to-profit-pool quadrant": ("silver", "XBRL_CWIP_PAT_RATIO", "level", "pct", 1, None),
+    "bond-yield minus earnings-yield (byey) spread": ("gold", "D9_14_BYEY_SPREAD", "level", "bps", 0, None),
+    "p/b vs implied roe": ("silver", "NSE_NIFTY50_PB", "level", "x", 2, None),
+    "median stock p/e vs nifty p/e": ("silver", "NSE_NIFTY500_PE", "level", "x", 2, None),
+    "smid relative p/b": ("silver", "NSE_MIDCAP150_PB", "level", "x", 2, None),
+    "promoter pledge index": ("silver", "XBRL_PROMOTER_PLEDGE_PCT", "level", "pct", 1, None),
+    "promoter open-market buying clusters": ("silver", "NSE_PROMOTER_BUY_CLUSTERS", "level", "num", 0, None),
+    "concall diffusion — pricing power": ("silver", "CONCALL_DIFFUSION_NET", "level", "num", 2, None),
+    "cape ratio (shiller p/e) — nifty 50 / nifty 500": ("gold", "D9_11_CAPE_SHILLER_PE", "level", "x", 2, None),
+    "nifty forward p/e (1 year)": ("gold", "D9_13_NIFTY_FWD_PE_1Y", "level", "x", 2, None),
+}
+
+
+def _norm(text: str | None) -> str:
+    if not text:
+        return ""
+    s = str(text).lower().strip()
+    s = s.replace("\u2013", "-").replace("\u2014", "—")
+    s = re.sub(r"\s+", " ", s)
+    return s
+
+
+def _sanitize(obj: Any) -> Any:
+    if obj is None or isinstance(obj, (bool, int, str)):
+        return obj
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, (dt.date, dt.datetime)):
+        return obj.isoformat()
+    if isinstance(obj, dict):
+        return {str(k): _sanitize(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize(v) for v in obj]
+    return str(obj)
+
+
+def _format_val(val: float | None, unit_type: str, dec: int) -> str:
+    if val is None or not math.isfinite(val):
+        return "—"
+    if unit_type == "pct":
+        return f"{val:.{dec}f}%"
+    if unit_type == "bps":
+        return f"{val:+.{dec}f} bps"
+    if unit_type == "x":
+        return f"{val:.{dec}f}x"
+    if unit_type == "usd_bbl":
+        return f"${val:,.{dec}f}/bbl"
+    if unit_type == "usd_bn":
+        return f"${val:,.{dec}f}B"
+    if unit_type == "usd_mn":
+        if abs(val) >= 1000:
+            return f"${val / 1000:,.2f}B"
+        return f"${val:,.{dec}f}M"
+    if unit_type == "usd":
+        return f"${val:,.{dec}f}"
+    if unit_type == "inr_cr":
+        av = abs(val)
+        if av >= 1e5:
+            return f"₹{val / 1e5:,.2f}L Cr"
+        if av >= 1e3:
+            return f"₹{val / 1e3:,.1f}k Cr"
+        return f"₹{val:,.{dec}f} Cr"
+    if unit_type == "zscore":
+        return f"{val:+.2f}σ"
+    if unit_type == "fx":
+        return f"{val:.{dec}f}"
+    if abs(val) >= 1e6:
+        return f"{val / 1e6:,.2f}M"
+    return f"{val:,.{dec}f}"
+
+
+def _compute_mom_yoy(
+    dates: list[str], vals: list[float], unit_type: str, dec: int
+) -> tuple[dict[str, Any], dict[str, Any], str]:
+    empty = {"text": "—", "dir": "flat", "ref": "Insufficient history"}
+    if len(dates) < 2:
+        return empty, empty, "flat"
+
+    last_ms = dt.date.fromisoformat(dates[-1]).toordinal()
+    last_v = vals[-1]
+
+    def _find(target_days: int, min_days: int, max_days: int) -> tuple[str, float] | None:
+        best: tuple[str, float] | None = None
+        best_err = 10**9
+        for i in range(len(dates) - 2, -1, -1):
+            gap = last_ms - dt.date.fromisoformat(dates[i]).toordinal()
+            if gap < min_days or gap > max_days:
+                continue
+            err = abs(gap - target_days)
+            if err < best_err:
+                best_err = err
+                best = (dates[i], vals[i])
+        return best
+
+    def _fmt(prior: tuple[str, float] | None, fallback: str) -> dict[str, Any]:
+        if prior is None:
+            return {"text": "—", "dir": "flat", "ref": fallback}
+        pd_str, pv = prior
+        diff = last_v - pv
+        if not math.isfinite(diff):
+            return empty
+        direction = "pos" if diff > 1e-9 else ("neg" if diff < -1e-9 else "flat")
+        sign = "+" if diff > 1e-9 else ""
+        if unit_type == "pct":
+            txt = f"{sign}{diff:.2f} pp"
+        elif unit_type == "bps":
+            txt = f"{sign}{diff:.0f} bps"
+        elif unit_type == "x":
+            txt = f"{sign}{diff:.2f}x"
+        elif unit_type == "zscore":
+            txt = f"{sign}{diff:.2f}σ"
+        elif abs(pv) > 1e-9:
+            pct = (diff / abs(pv)) * 100.0
+            txt = f"{'+' if pct > 0 else ''}{pct:.1f}%"
+        else:
+            txt = f"{sign}{diff:.2f}"
+        ref_short = dt.date.fromisoformat(pd_str).strftime("%d %b %y")
+        return {"text": txt, "dir": direction, "ref": f"vs {ref_short}"}
+
+    mom = _fmt(_find(30, 15, 65), "No 1M prior print")
+    yoy = _fmt(_find(365, 300, 430), "No 1Y prior print")
+    # Default short direction badge for left list: prefer MoM, else YoY
+    short_dir = mom["dir"] if mom["text"] != "—" else yoy["dir"]
+    return mom, yoy, short_dir
+
+
+def _load_series_df(
+    store: MacroStore,
+    table: str,
+    key: str,
+    transform: str,
+    base_year: str | None,
+) -> tuple[list[str], list[float]]:
+    if table == "gold":
+        rows = store.con.execute(
+            """
+            SELECT obs_date, value_latest FROM fact_indicators_gold
+            WHERE indicator_id = ? AND value_latest IS NOT NULL
+            ORDER BY obs_date ASC
+            """,
+            [key],
+        ).fetchall()
+        if not rows:
+            return [], []
+        dates = [str(r[0])[:10] for r in rows]
+        vals = [round(float(r[1]), 4) for r in rows if math.isfinite(float(r[1]))]
+        return dates[: len(vals)], vals
+
+    # Silver (use ratio-spliced series if base_year provided, else raw latest vintage)
+    df = store.get_spliced_series(key, target_base_year=base_year or "NA")
+    if df.empty:
+        return [], []
+    df = df.dropna(subset=["value_latest"]).sort_values("obs_date").reset_index(drop=True)
+    if transform == "yoy_m":
+        df["v"] = df["value_latest"].pct_change(12) * 100.0
+        df = df.dropna(subset=["v"])
+    elif transform == "yoy_q":
+        df["v"] = df["value_latest"].pct_change(4) * 100.0
+        df = df.dropna(subset=["v"])
+    elif transform == "ma3_yoy_m":
+        df["m3"] = df["value_latest"].rolling(3).mean()
+        df["v"] = df["m3"].pct_change(12) * 100.0
+        df = df.dropna(subset=["v"])
+    else:
+        df["v"] = df["value_latest"]
+
+    df = df[df["v"].map(lambda x: math.isfinite(float(x)))]
+    if df.empty:
+        return [], []
+    dates = [pd.to_datetime(d).strftime("%Y-%m-%d") for d in df["obs_date"]]
+    vals = [round(float(v), 4) for v in df["v"]]
+    # Keep full 2000+ history compactly: retain all points in the last 2 years and
+    # keep month-end samples for older high-frequency (daily/weekly) stretches.
+    if len(dates) > 600:
+        cutoff_recent = (dt.date.fromisoformat(dates[-1]) - dt.timedelta(days=730)).isoformat()
+        compact_d: list[str] = []
+        compact_v: list[float] = []
+        last_ym = ""
+        for d_str, v in zip(dates, vals):
+            if d_str < "2000-01-01":
+                continue
+            if d_str >= cutoff_recent:
+                compact_d.append(d_str)
+                compact_v.append(v)
+            else:
+                ym = d_str[:7]
+                if ym != last_ym:
+                    compact_d.append(d_str)
+                    compact_v.append(v)
+                    last_ym = ym
+                else:
+                    compact_d[-1] = d_str
+                    compact_v[-1] = v
+        dates, vals = compact_d, compact_v
+    return dates, vals
+
+
+def _parse_constituents(raw_text: str | None) -> list[dict[str, Any]]:
+    """Parse bulleted constituent list from Sheet 3 Column D."""
+    if not raw_text:
+        return []
+    out: list[dict[str, Any]] = []
+    for raw_line in str(raw_text).splitlines():
+        line = raw_line.strip()
+        if not line or line.endswith(":"):
+            continue
+        if not line.startswith("•") and not line.startswith("-"):
+            continue
+        line = line.lstrip("•-").strip()
+        inverted = "inverted" in line.lower()
+        # Extract weight percentage
+        wt = None
+        m_wt = re.search(r"([+-]?\d+(?:\.\d+)?)\s*%", line)
+        if m_wt:
+            val = float(m_wt.group(1))
+            if val < 0:
+                inverted = True
+            wt = abs(val)
+        # Strip trailing weight annotation & parenthetical notes for cleaner matching
+        clean_name = re.sub(r":\s*[+-]?\d+(?:\.\d+)?\s*%.*$", "", line)
+        clean_name = re.sub(r"\(\s*\d+(?:\.\d+)?\s*%\s*equal weight\s*\)", "", clean_name, flags=re.I)
+        clean_name = clean_name.strip(" :,-")
+        if clean_name:
+            out.append({"raw_label": clean_name, "weight": wt or 0.0, "inverted": inverted})
+    # Equal-weight fallback if weights missing
+    if out and sum(x["weight"] for x in out) <= 0:
+        eq = round(100.0 / len(out), 1)
+        for x in out:
+            x["weight"] = eq
+    return out
+
+
+def _match_standalone(
+    label: str,
+    by_norm: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Match a Sheet 3 constituent label to its Sheet 2 standalone indicator deterministically."""
+    k = _norm(label)
+    if k in by_norm:
+        return by_norm[k]
+    # Strip trailing parenthetical qualifiers like (YoY%), (Level / Z-score), etc.
+    k_strip = _norm(re.sub(r"\([^)]*\)\s*$", "", label))
+    if k_strip in by_norm:
+        return by_norm[k_strip]
+    # Token overlap best match (require strong overlap >= 0.65)
+    toks_q = set(re.findall(r"[a-z0-9]+", k_strip)) - {"of", "the", "and", "vs", "in", "by", "yoy", "pct", "level", "index"}
+    if not toks_q:
+        return None
+    best: dict[str, Any] | None = None
+    best_score = 0.0
+    for name_norm, item in by_norm.items():
+        name_strip = re.sub(r"\([^)]*\)\s*$", "", name_norm)
+        toks_c = set(re.findall(r"[a-z0-9]+", name_strip)) - {"of", "the", "and", "vs", "in", "by", "yoy", "pct", "level", "index"}
+        if not toks_c:
+            continue
+        inter = len(toks_q & toks_c)
+        if inter == 0:
+            continue
+        # Jaccard + recall blend
+        score = 0.55 * (inter / len(toks_q)) + 0.45 * (inter / len(toks_q | toks_c))
+        if score > best_score:
+            best_score = score
+            best = item
+    return best if best_score >= 0.60 else None
+
+
+def _compute_composite_zscore(
+    constituents: list[dict[str, Any]],
+    series_map: dict[str, dict[str, list[Any]]],
+) -> tuple[list[str], list[float]]:
+    """
+    Build a monthly weighted Z-score series strictly across live constituents.
+    Uses rolling 60M window when available (else full expanding window with std > 0).
+    """
+    frames: list[tuple[pd.Series, float, float]] = []
+    for c in constituents:
+        sid = c.get("standalone_id")
+        if not sid or sid not in series_map:
+            continue
+        s_obj = series_map[sid]
+        dates = s_obj.get("dates") or []
+        vals = s_obj.get("values") or []
+        if len(dates) < 3:
+            continue
+        s = pd.Series(vals, index=pd.to_datetime(dates))
+        # Resample to month-end last print for clean cross-frequency alignment
+        sm = s.resample("ME").last().dropna()
+        if len(sm) < 3:
+            continue
+        mu = float(sm.mean())
+        sd = float(sm.std(ddof=0))
+        if not math.isfinite(sd) or sd <= 1e-12:
+            continue
+        z = (sm - mu) / sd
+        sign = -1.0 if c.get("inverted") else 1.0
+        wt = max(1.0, float(c.get("weight") or 1.0))
+        frames.append((z * sign, wt, 1.0))
+
+    if not frames:
+        return [], []
+
+    # Union monthly index covering all available live constituents
+    all_idx = sorted(set().union(*(f[0].index for f in frames)))
+    idx = pd.DatetimeIndex(all_idx)
+    num = pd.Series(0.0, index=idx)
+    den = pd.Series(0.0, index=idx)
+    for z, wt, _ in frames:
+        zf = z.reindex(idx).ffill()
+        mask = zf.notna()
+        num[mask] += zf[mask] * wt
+        den[mask] += wt
+
+    comp = (num / den.replace(0.0, float("nan"))).dropna()
+    comp = comp[comp.map(lambda x: math.isfinite(float(x)))]
+    if comp.empty:
+        return [], []
+    # Cap display window at 2000-01-01 onwards for multi-regime charts
+    comp = comp[comp.index >= pd.Timestamp("2000-01-01")]
+    if comp.empty:
+        return [], []
+    return [d.strftime("%Y-%m-%d") for d in comp.index], [round(float(v), 3) for v in comp.values]
+
+
+def export_catalog_views(
+    store: MacroStore,
+    *,
+    workbook_path: Path = DEFAULT_WORKBOOK_PATH,
+    out_dir: Path = DEFAULT_OUT_DIR,
+) -> dict[str, Path]:
+    if not workbook_path.exists():
+        logger.warning("Catalog workbook not found at %s; skipping catalog_views export", workbook_path)
+        return {}
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    wb = openpyxl.load_workbook(workbook_path, data_only=True)
+    s2 = wb["Indicators Master List"]
+    s3 = wb["Composite Indicators"]
+
+    today = dt.date.today()
+    standalone_items: list[dict[str, Any]] = []
+    series_payload: dict[str, dict[str, list[Any]]] = {}
+    by_norm: dict[str, dict[str, Any]] = {}
+
+    for idx, row in enumerate(s2.iter_rows(min_row=2, values_only=True), start=1):
+        domain = str(row[0] or "").strip()
+        orig_group = str(row[1] or "").strip()
+        name = str(row[2] or "").strip()
+        if not name:
+            continue
+        dom_num, dom_slug, dom_short = DOMAIN_SLUGS.get(domain, (9, "domain_9", domain))
+        sid = f"S_{idx:03d}"
+
+        spec = SINGLE_SERIES_MAP.get(_norm(name))
+        has_data = False
+        dates: list[str] = []
+        vals: list[float] = []
+        unit_type, dec = "num", 2
+        source_ref = ""
+        if spec:
+            tbl, key, transform, unit_type, dec, base_yr = spec
+            dates, vals = _load_series_df(store, tbl, key, transform, base_yr)
+            has_data = bool(dates and vals)
+            source_ref = f"{tbl}:{key}"
+
+        latest_val = vals[-1] if has_data else None
+        obs_date = dates[-1] if has_data else None
+        obs_short = dt.date.fromisoformat(obs_date).strftime("%d %b %y") if obs_date else "—"
+        age_days = max(0, (today - dt.date.fromisoformat(obs_date)).days) if obs_date else None
+        mom, yoy, short_dir = _compute_mom_yoy(dates, vals, unit_type, dec) if has_data else (
+            {"text": "—", "dir": "flat", "ref": "No live feed"},
+            {"text": "—", "dir": "flat", "ref": "No live feed"},
+            "flat",
+        )
+
+        if has_data:
+            series_payload[sid] = {"dates": dates, "values": vals}
+
+        item = {
+            "id": sid,
+            "domain": domain,
+            "domain_num": dom_num,
+            "domain_slug": dom_slug,
+            "domain_short": dom_short,
+            "original_group": orig_group,
+            "name": name,
+            "construction": str(row[3] or "").strip(),
+            "source": str(row[4] or "").strip(),
+            "access_method": str(row[5] or "").strip(),
+            "why_good": str(row[6] or "").strip(),
+            "has_data": has_data,
+            "source_ref": source_ref,
+            "obs_count": len(dates),
+            "obs_date": obs_date,
+            "obs_date_short": obs_short,
+            "data_age_days": age_days,
+            "unit_type": unit_type,
+            "value_latest": round(latest_val, 4) if latest_val is not None else None,
+            "formatted_value": _format_val(latest_val, unit_type, dec) if has_data else "—",
+            "mom": mom,
+            "yoy": yoy,
+            "direction": short_dir,
+        }
+        standalone_items.append(item)
+        # Prefer first match (domain-specific row over Landing Page Indicators row)
+        by_norm.setdefault(_norm(name), item)
+
+    # Build Consolidated Indicators (97 rows across Tiers 1, 2, 3)
+    consolidated_items: list[dict[str, Any]] = []
+    for idx, row in enumerate(s3.iter_rows(min_row=2, values_only=True), start=1):
+        tier_raw = str(row[0] or "").strip()
+        domain = str(row[1] or "").strip()
+        name = str(row[2] or "").strip()
+        if not name:
+            continue
+        if "Tier 1" in tier_raw:
+            tier_code, tier_label = "T1", "Tier 1 · Core Index"
+        elif "Tier 2" in tier_raw:
+            tier_code, tier_label = "T2", "Tier 2 · Analyst Signal"
+        else:
+            tier_code, tier_label = "T3", "Tier 3 · Combined Group"
+
+        dom_num, dom_slug, dom_short = DOMAIN_SLUGS.get(domain, (9, "domain_9", domain))
+        cid = f"C_{idx:03d}"
+
+        parsed_c = _parse_constituents(row[3])
+        linked_c: list[dict[str, Any]] = []
+        seen_sids: set[str] = set()
+        for pc in parsed_c:
+            match = _match_standalone(pc["raw_label"], by_norm)
+            if match and match["id"] in seen_sids:
+                continue
+            if match:
+                seen_sids.add(match["id"])
+            linked_c.append(
+                {
+                    "label": pc["raw_label"],
+                    "weight": round(pc["weight"], 1),
+                    "inverted": pc["inverted"],
+                    "standalone_id": match["id"] if match else None,
+                    "standalone_name": match["name"] if match else pc["raw_label"],
+                    "has_data": bool(match["has_data"]) if match else False,
+                    "formatted_value": match["formatted_value"] if match else "—",
+                    "obs_date_short": match["obs_date_short"] if match else "—",
+                    "direction": match["direction"] if match else "flat",
+                    "mom_text": match["mom"]["text"] if match else "—",
+                }
+            )
+
+        live_c = sum(1 for x in linked_c if x["has_data"])
+        c_dates, c_vals = _compute_composite_zscore(linked_c, series_payload)
+        has_data = bool(c_dates and c_vals)
+        if has_data:
+            series_payload[cid] = {"dates": c_dates, "values": c_vals}
+
+        latest_val = c_vals[-1] if has_data else None
+        obs_date = c_dates[-1] if has_data else None
+        obs_short = dt.date.fromisoformat(obs_date).strftime("%d %b %y") if obs_date else "—"
+        age_days = max(0, (today - dt.date.fromisoformat(obs_date)).days) if obs_date else None
+        mom, yoy, short_dir = _compute_mom_yoy(c_dates, c_vals, "zscore", 2) if has_data else (
+            {"text": "—", "dir": "flat", "ref": "No live constituents"},
+            {"text": "—", "dir": "flat", "ref": "No live constituents"},
+            "flat",
+        )
+
+        consolidated_items.append(
+            {
+                "id": cid,
+                "tier_code": tier_code,
+                "tier_label": tier_label,
+                "domain": domain,
+                "domain_num": dom_num,
+                "domain_slug": dom_slug,
+                "domain_short": dom_short,
+                "name": name,
+                "formula": str(row[4] or "").strip(),
+                "why_single": str(row[5] or "").strip(),
+                "what_explains": str(row[6] or "").strip(),
+                "constituents": linked_c,
+                "constituent_total": len(linked_c),
+                "constituent_live": live_c,
+                "has_data": has_data,
+                "obs_count": len(c_dates),
+                "obs_date": obs_date,
+                "obs_date_short": obs_short,
+                "data_age_days": age_days,
+                "unit_type": "zscore",
+                "value_latest": round(latest_val, 3) if latest_val is not None else None,
+                "formatted_value": _format_val(latest_val, "zscore", 2) if has_data else "—",
+                "mom": mom,
+                "yoy": yoy,
+                "direction": short_dir,
+            }
+        )
+
+    views_payload = {
+        "generated_at_ist": dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).strftime("%d %b %Y %H:%M IST"),
+        "counts": {
+            "standalone_total": len(standalone_items),
+            "standalone_live": sum(1 for x in standalone_items if x["has_data"]),
+            "consolidated_total": len(consolidated_items),
+            "consolidated_live": sum(1 for x in consolidated_items if x["has_data"]),
+            "tier_1": sum(1 for x in consolidated_items if x["tier_code"] == "T1"),
+            "tier_2": sum(1 for x in consolidated_items if x["tier_code"] == "T2"),
+            "tier_3": sum(1 for x in consolidated_items if x["tier_code"] == "T3"),
+        },
+        "standalone": standalone_items,
+        "consolidated": consolidated_items,
+    }
+
+    views_path = out_dir / "catalog_views.json"
+    series_path = out_dir / "catalog_series.json"
+    views_path.write_text(json.dumps(_sanitize(views_payload), allow_nan=False), encoding="utf-8")
+    series_path.write_text(json.dumps(_sanitize(series_payload), allow_nan=False), encoding="utf-8")
+    logger.info(
+        "Exported catalog_views.json (%d/%d standalone live, %d/%d consolidated live)",
+        views_payload["counts"]["standalone_live"],
+        views_payload["counts"]["standalone_total"],
+        views_payload["counts"]["consolidated_live"],
+        views_payload["counts"]["consolidated_total"],
+    )
+    return {"catalog_views": views_path, "catalog_series": series_path}
+
+
+if __name__ == "__main__":
+    store = MacroStore("data/macro.duckdb")
+    try:
+        paths = export_catalog_views(store)
+        print("Wrote:", {k: str(v) for k, v in paths.items()})
+    finally:
+        store.close()

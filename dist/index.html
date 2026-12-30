@@ -690,80 +690,144 @@
 
       <!-- ========================== PAGE 2: DOMAIN INDEXES STUDIO ========================== -->
       <section class="page" id="page-domains" aria-label="Domain Indexes">
-        <div class="sticky-subnav">
+        <div class="sticky-subnav" style="flex-direction:column; align-items:stretch; gap:8px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div class="seg" id="domainViewModeBar" role="tablist" aria-label="Domain Indexes view">
+              <button class="seg-btn active" role="tab" aria-selected="true" data-dview="standalone" onclick="setDomainSubPage('standalone')">Standalone Indicators</button>
+              <button class="seg-btn" role="tab" aria-selected="false" data-dview="consolidated" onclick="setDomainSubPage('consolidated')">Consolidated Indicators</button>
+              <button class="seg-btn" role="tab" aria-selected="false" data-dview="studio" onclick="setDomainSubPage('studio')">Weight Studio</button>
+            </div>
+            <span class="chip chip-outline num" id="domainViewCountChip">Loading…</span>
+          </div>
           <div class="pill-ribbon" id="studioDomainRibbon" role="tablist" aria-label="Select macro domain"></div>
         </div>
 
-        <!-- MASTER-DETAIL CONSTITUENT INDICATORS -->
-        <div id="domainConstituentsSection">
+        <!-- SUB-PAGE A: STANDALONE INDICATORS (359 UNIQUE SINGLE INDICATORS) -->
+        <div id="domainViewStandalone">
           <div class="ind-tiles-header">
-            <h2 class="section-title" id="indTilesTitle">Growth, Activity &amp; Capex</h2>
+            <h2 class="section-title" id="standaloneHeading">Growth, Activity &amp; Capex</h2>
+            <div class="ind-tiles-controls">
+              <input class="input" id="standaloneSearch" type="search" placeholder="Search standalone indicators…" style="min-width:210px;" oninput="state.standaloneSearch=this.value; renderStandaloneSubPage();" />
+              <div class="seg" id="standaloneStatusSeg">
+                <button class="seg-btn active" data-sf="all" onclick="state.standaloneFilter='all'; renderStandaloneSubPage();">All</button>
+                <button class="seg-btn" data-sf="live" onclick="state.standaloneFilter='live'; renderStandaloneSubPage();">Live</button>
+                <button class="seg-btn" data-sf="pending" onclick="state.standaloneFilter='pending'; renderStandaloneSubPage();">Pending</button>
+              </div>
+            </div>
           </div>
           <div class="grid-12" style="align-items:start;">
             <div class="col-4">
               <div class="card layer-2" style="padding:10px 10px;">
-                <div class="ind-master-list" id="domainIndicatorTilesGrid" role="listbox" aria-label="Domain constituent indicators"></div>
+                <div class="ind-master-list" id="standaloneMasterList" style="max-height:600px;" role="listbox" aria-label="Standalone indicators"></div>
               </div>
             </div>
             <div class="col-8">
-              <article class="card layer-1" id="domainInlineInspector" style="min-height: 500px;">
-                <div class="muted" style="padding:24px;">Select an indicator on the left to inspect its full historical chart…</div>
+              <article class="card layer-1" id="standaloneInspector" style="min-height:520px;">
+                <div class="muted" style="padding:24px;">Loading standalone indicators…</div>
               </article>
             </div>
           </div>
         </div>
 
-        <!-- Primary 12-Col Split Studio (8 cols Charts + 4 cols Sticky Inline Weight Customizer) -->
-        <div class="section-bar" id="weightedStudioAnchor" style="scroll-margin-top: 120px;">
-          <h2 class="section-title">Weighted Domain Index Construction Studio</h2>
-          <span class="muted" style="font-size:12px;">Adjust weights live on the right — updates the domain index, contribution bars, and tile weight badges above</span>
+        <!-- SUB-PAGE B: CONSOLIDATED INDICATORS (97 COMPOSITES: T1 / T2 / T3) -->
+        <div id="domainViewConsolidated" style="display:none;">
+          <div class="ind-tiles-header">
+            <h2 class="section-title" id="consolidatedHeading">Growth, Activity &amp; Capex</h2>
+            <div class="ind-tiles-controls">
+              <input class="input" id="consolidatedSearch" type="search" placeholder="Search consolidated indicators…" style="min-width:210px;" oninput="state.consolidatedSearch=this.value; renderConsolidatedSubPage();" />
+              <div class="seg" id="consolidatedTierSeg">
+                <button class="seg-btn active" data-tf="all" onclick="state.consolidatedTier='all'; renderConsolidatedSubPage();">All</button>
+                <button class="seg-btn" data-tf="T1" onclick="state.consolidatedTier='T1'; renderConsolidatedSubPage();">Tier 1</button>
+                <button class="seg-btn" data-tf="T2" onclick="state.consolidatedTier='T2'; renderConsolidatedSubPage();">Tier 2</button>
+                <button class="seg-btn" data-tf="T3" onclick="state.consolidatedTier='T3'; renderConsolidatedSubPage();">Tier 3</button>
+              </div>
+            </div>
+          </div>
+          <div class="grid-12" style="align-items:start;">
+            <div class="col-4">
+              <div class="card layer-2" style="padding:10px 10px;">
+                <div class="ind-master-list" id="consolidatedMasterList" style="max-height:600px;" role="listbox" aria-label="Consolidated indicators"></div>
+              </div>
+            </div>
+            <div class="col-8">
+              <article class="card layer-1" id="consolidatedInspector" style="min-height:520px;">
+                <div class="muted" style="padding:24px;">Loading consolidated indicators…</div>
+              </article>
+            </div>
+          </div>
         </div>
 
-        <div class="grid-12">
-          <div class="col-8" style="display:flex; flex-direction:column; gap:18px;">
-            <article class="card layer-2">
-              <div class="chart-head">
-                <div class="chart-title-row">
-                  <div class="chart-title-wrap"><h2 class="chart-headline">Component contribution breakdown</h2></div>
-                  <span class="chip chip-neutral num" id="studioContribSum">Sum = 0.0 pts</span>
+        <!-- SUB-PAGE C: WEIGHT STUDIO (9-DOMAIN COMPOSITE WEIGHT CUSTOMIZER) -->
+        <div id="domainViewStudio" style="display:none;">
+          <div id="domainConstituentsSection">
+            <div class="ind-tiles-header">
+              <h2 class="section-title" id="indTilesTitle">Growth, Activity &amp; Capex</h2>
+            </div>
+            <div class="grid-12" style="align-items:start;">
+              <div class="col-4">
+                <div class="card layer-2" style="padding:10px 10px;">
+                  <div class="ind-master-list" id="domainIndicatorTilesGrid" role="listbox" aria-label="Domain constituent indicators"></div>
                 </div>
-                <p class="chart-subtitle">Effective weight × latest live score (0–100) · Click any bar or row to open Deep-Dive</p>
               </div>
-              <div class="chart-body" id="chart-studio-contrib" style="min-height: 270px;"></div>
-              <div class="table-scroll" style="margin-top:10px;">
-                <table class="data-table" id="studioContribTable"></table>
+              <div class="col-8">
+                <article class="card layer-1" id="domainInlineInspector" style="min-height: 500px;">
+                  <div class="muted" style="padding:24px;">Select an indicator on the left to inspect its full historical chart…</div>
+                </article>
               </div>
-            </article>
+            </div>
           </div>
 
-          <div class="col-4">
-            <aside class="card layer-2 sticky-studio-right" aria-label="Inline domain weight customizer">
-              <div class="chart-head" style="margin-bottom:10px;">
-                <div class="chart-title-row">
-                  <h2 class="chart-headline">Customize Domain Weights</h2>
-                  <span class="chip chip-outline" id="studioCustomBadge">Default</span>
+          <div class="section-bar" id="weightedStudioAnchor" style="scroll-margin-top: 140px;">
+            <h2 class="section-title">Weighted Domain Index Construction Studio</h2>
+            <span class="muted" style="font-size:12px;">Adjust weights live on the right — updates the domain index and contribution bars</span>
+          </div>
+
+          <div class="grid-12">
+            <div class="col-8" style="display:flex; flex-direction:column; gap:18px;">
+              <article class="card layer-2">
+                <div class="chart-head">
+                  <div class="chart-title-row">
+                    <div class="chart-title-wrap"><h2 class="chart-headline">Component contribution breakdown</h2></div>
+                    <span class="chip chip-neutral num" id="studioContribSum">Sum = 0.0 pts</span>
+                  </div>
+                  <p class="chart-subtitle">Effective weight × latest live score (0–100) · Click any bar or row to inspect</p>
                 </div>
-                <p class="chart-subtitle">Drag sliders or enter % · Auto-normalizes to 100% across live indicators</p>
-              </div>
-
-              <div class="preset-row">
-                <button class="btn xs" style="justify-content:center;" onclick="applyDomainPreset(state.activeDomain,'default')">Default</button>
-                <button class="btn xs" style="justify-content:center;" onclick="applyDomainPreset(state.activeDomain,'equal')">Equal</button>
-                <button class="btn xs" style="justify-content:center;" onclick="applyDomainPreset(state.activeDomain,'top3')">Top-3 Only</button>
-                <button class="btn xs" style="justify-content:center;" onclick="resetAllDomains()">Reset All</button>
-              </div>
-
-              <div class="wt-summary-box" id="studioWeightSummary"></div>
-              <div class="wt-panel-list" id="studioWeightSliders"></div>
-
-              <div class="chart-foot" style="margin-top:10px;">
-                <span>Saved in browser</span>
-                <div class="foot-actions">
-                  <button class="foot-btn" onclick="copyDomainWeightsJSON(state.activeDomain)">Copy JSON</button>
-                  <button class="foot-btn" onclick="copyAllWeightsJSON()">Copy All 9</button>
+                <div class="chart-body" id="chart-studio-contrib" style="min-height: 270px;"></div>
+                <div class="table-scroll" style="margin-top:10px;">
+                  <table class="data-table" id="studioContribTable"></table>
                 </div>
-              </div>
-            </aside>
+              </article>
+            </div>
+
+            <div class="col-4">
+              <aside class="card layer-2 sticky-studio-right" aria-label="Inline domain weight customizer">
+                <div class="chart-head" style="margin-bottom:10px;">
+                  <div class="chart-title-row">
+                    <h2 class="chart-headline">Customize Domain Weights</h2>
+                    <span class="chip chip-outline" id="studioCustomBadge">Default</span>
+                  </div>
+                  <p class="chart-subtitle">Drag sliders or enter % · Auto-normalizes to 100% across live indicators</p>
+                </div>
+
+                <div class="preset-row">
+                  <button class="btn xs" style="justify-content:center;" onclick="applyDomainPreset(state.activeDomain,'default')">Default</button>
+                  <button class="btn xs" style="justify-content:center;" onclick="applyDomainPreset(state.activeDomain,'equal')">Equal</button>
+                  <button class="btn xs" style="justify-content:center;" onclick="applyDomainPreset(state.activeDomain,'top3')">Top-3 Only</button>
+                  <button class="btn xs" style="justify-content:center;" onclick="resetAllDomains()">Reset All</button>
+                </div>
+
+                <div class="wt-summary-box" id="studioWeightSummary"></div>
+                <div class="wt-panel-list" id="studioWeightSliders"></div>
+
+                <div class="chart-foot" style="margin-top:10px;">
+                  <span>Saved in browser</span>
+                  <div class="foot-actions">
+                    <button class="foot-btn" onclick="copyDomainWeightsJSON(state.activeDomain)">Copy JSON</button>
+                    <button class="foot-btn" onclick="copyAllWeightsJSON()">Copy All 9</button>
+                  </div>
+                </div>
+              </aside>
+            </div>
           </div>
         </div>
       </section>
@@ -1010,6 +1074,13 @@
       all9View: 'bar',
       all9Selected: ['domain_1', 'domain_2', 'domain_5', 'domain_9'],
       activeDomain: 'domain_1',
+      domainSubPage: 'standalone',
+      standaloneFilter: 'all',
+      standaloneSearch: '',
+      activeStandaloneByDomain: {},
+      consolidatedTier: 'all',
+      consolidatedSearch: '',
+      activeConsolidatedByDomain: {},
       activeIndByDomain: {},
       inlineSeriesMode: 'raw',
       drawerDomain: 'domain_1',
@@ -1032,6 +1103,8 @@
 
     let LANDING = null;
     let DOM_INDEXES = null;
+    let CATALOG_VIEWS = null;
+    let CATALOG_SERIES = null;
     let domainWeights = {};
     const DOMAIN_CACHE = {};
     const IND_INDEX = {};
@@ -1653,6 +1726,7 @@
 
     function openDomainWeightsStudio(slug) {
       state.activeDomain = slug;
+      state.domainSubPage = 'studio';
       switchPage('domains');
       setTimeout(() => {
         const el = document.getElementById('weightedStudioAnchor');
@@ -1698,18 +1772,369 @@
       switchPage('domains');
     }
 
+    async function ensureCatalogLoaded() {
+      if (CATALOG_VIEWS && CATALOG_SERIES) return true;
+      const bust = Date.now();
+      const [vRes, sRes] = await Promise.all([
+        fetch(`./data/catalog_views.json?v=${bust}`, { cache: 'no-store' }),
+        fetch(`./data/catalog_series.json?v=${bust}`, { cache: 'no-store' })
+      ]);
+      if (!vRes.ok) throw new Error(`catalog_views.json HTTP ${vRes.status}`);
+      if (!sRes.ok) throw new Error(`catalog_series.json HTTP ${sRes.status}`);
+      CATALOG_VIEWS = await vRes.json();
+      CATALOG_SERIES = await sRes.json();
+      return true;
+    }
+
+    function setDomainSubPage(sub) {
+      state.domainSubPage = sub;
+      renderDomainStudio();
+    }
+
+    function openStandaloneIndicator(slug, sid) {
+      state.activeDomain = slug;
+      state.domainSubPage = 'standalone';
+      state.standaloneFilter = 'all';
+      state.standaloneSearch = '';
+      const srch = document.getElementById('standaloneSearch');
+      if (srch) srch.value = '';
+      state.activeStandaloneByDomain[slug] = sid;
+      renderDomainStudio();
+    }
+
+    function renderDomainStudioRibbon(allComp) {
+      const slug = state.activeDomain;
+      document.getElementById('studioDomainRibbon').innerHTML = allComp.map(x => {
+        let badge = '';
+        if (state.domainSubPage === 'studio') {
+          badge = `<span class="num" style="opacity:0.9;">${x.cur !== null ? x.cur.toFixed(0) : '—'}</span>`;
+        } else if (CATALOG_VIEWS) {
+          const pool = state.domainSubPage === 'standalone' ? CATALOG_VIEWS.standalone : CATALOG_VIEWS.consolidated;
+          const cnt = pool.filter(i => i.domain_slug === x.cat.slug).length;
+          badge = `<span class="num" style="opacity:0.85;">${cnt}</span>`;
+        }
+        return `
+          <button class="domain-pill ${x.cat.slug === slug ? 'active' : ''}" role="tab" aria-selected="${x.cat.slug === slug}" onclick="state.activeDomain='${esc(x.cat.slug)}'; renderDomainStudio();">
+            <span>${x.cat.domain_num}. ${esc(x.cat.short_name)}</span>
+            ${badge}
+            ${(state.domainSubPage === 'studio' && x.custom) ? '<span class="pill-dot" title="Custom weights active"></span>' : ''}
+          </button>`;
+      }).join('');
+    }
+
+    function fmtCatalogArrow(dir, txt) {
+      if (!txt || txt === '—') return '<span class="muted">—</span>';
+      if (dir === 'pos') return `<span class="trend-up">▲ ${esc(txt)}</span>`;
+      if (dir === 'neg') return `<span class="trend-down">▼ ${esc(txt)}</span>`;
+      return `<span class="muted">${esc(txt)}</span>`;
+    }
+
+    function renderStandaloneSubPage() {
+      if (!CATALOG_VIEWS || !CATALOG_SERIES) return;
+      const d = DOM_INDEXES.catalog.find(x => x.slug === state.activeDomain) || DOM_INDEXES.catalog[0];
+      const cleanName = d.domain.replace(/^\d+\.\s*/, '');
+      document.getElementById('standaloneHeading').textContent = `${cleanName} — Standalone Indicators`;
+
+      document.querySelectorAll('#standaloneStatusSeg .seg-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.sf === state.standaloneFilter);
+      });
+
+      const q = (state.standaloneSearch || '').trim().toLowerCase();
+      const domAll = CATALOG_VIEWS.standalone.filter(i => i.domain_slug === d.slug);
+      const filtered = domAll.filter(i => {
+        if (state.standaloneFilter === 'live' && !i.has_data) return false;
+        if (state.standaloneFilter === 'pending' && i.has_data) return false;
+        if (q && !(i.name.toLowerCase().includes(q) || (i.original_group || '').toLowerCase().includes(q) || (i.source || '').toLowerCase().includes(q))) return false;
+        return true;
+      });
+      const liveInDom = domAll.filter(i => i.has_data).length;
+      document.getElementById('domainViewCountChip').textContent = `${liveInDom}/${domAll.length} live · ${CATALOG_VIEWS.counts.standalone_live}/${CATALOG_VIEWS.counts.standalone_total} total`;
+
+      const listEl = document.getElementById('standaloneMasterList');
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="muted" style="padding:18px; text-align:center;">No standalone indicators match your filter.</div>`;
+        document.getElementById('standaloneInspector').innerHTML = `<div class="muted" style="padding:24px;">Adjust search or filter to view an indicator.</div>`;
+        return;
+      }
+
+      let activeId = state.activeStandaloneByDomain[d.slug];
+      if (!filtered.some(x => x.id === activeId)) {
+        activeId = (filtered.find(x => x.has_data) || filtered[0]).id;
+        state.activeStandaloneByDomain[d.slug] = activeId;
+      }
+
+      listEl.innerHTML = filtered.map(ind => {
+        const isActive = ind.id === activeId;
+        const chgTxt = ind.has_data ? (ind.mom.text !== '—' ? ind.mom.text : ind.yoy.text) : '—';
+        const chgCls = ind.direction === 'pos' ? 'trend-up' : (ind.direction === 'neg' ? 'trend-down' : 'muted');
+        return `
+          <div class="ind-list-row ${isActive ? 'active' : ''} ${ind.has_data ? '' : 'muted-row'}" role="option" aria-selected="${isActive}" tabindex="0" onclick="state.activeStandaloneByDomain['${esc(d.slug)}']='${esc(ind.id)}'; renderStandaloneSubPage();">
+            <div class="ind-list-name">${esc(ind.name)}</div>
+            <div class="ind-list-right">
+              <div class="ind-list-val">${ind.has_data ? esc(ind.formatted_value) : '<span class="muted" style="font-size:11px;">Pending</span>'}</div>
+              <div class="ind-list-sub ${chgCls}">${ind.has_data ? esc(chgTxt) : '—'}</div>
+            </div>
+          </div>`;
+      }).join('');
+
+      const sel = filtered.find(x => x.id === activeId);
+      const box = document.getElementById('standaloneInspector');
+      const serObj = CATALOG_SERIES[sel.id] || { dates: [], values: [] };
+
+      box.innerHTML = `
+        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+          <div>
+            <h3 style="margin:0 0 6px; font-size:16px; font-weight:700; color:var(--text-primary);">${esc(sel.name)}</h3>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="chip chip-neutral">${esc(sel.domain)}</span>
+              ${sel.has_data ? `<span class="chip chip-pos">${esc(sel.obs_date_short)} · ${sel.obs_count} obs</span>` : `<span class="chip chip-warn">Feed Pending</span>`}
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-kpi-grid">
+          <div class="modal-kpi-box">
+            <div class="modal-kpi-k">Current Raw Value</div>
+            <div class="modal-kpi-v">${esc(sel.formatted_value)}</div>
+            <div class="modal-kpi-s">${sel.has_data ? esc(sel.obs_date_short) + (sel.data_age_days === 0 ? ' · today' : ` · ${sel.data_age_days}d ago`) : 'No live feed yet'}</div>
+          </div>
+          <div class="modal-kpi-box">
+            <div class="modal-kpi-k">MoM</div>
+            <div class="modal-kpi-v ${sel.mom.dir === 'pos' ? 'trend-up' : (sel.mom.dir === 'neg' ? 'trend-down' : 'muted')}">${sel.mom.dir === 'pos' ? '▲ ' : (sel.mom.dir === 'neg' ? '▼ ' : '')}${esc(sel.mom.text)}</div>
+            <div class="modal-kpi-s">${esc(sel.mom.ref)}</div>
+          </div>
+          <div class="modal-kpi-box">
+            <div class="modal-kpi-k">YoY</div>
+            <div class="modal-kpi-v ${sel.yoy.dir === 'pos' ? 'trend-up' : (sel.yoy.dir === 'neg' ? 'trend-down' : 'muted')}">${sel.yoy.dir === 'pos' ? '▲ ' : (sel.yoy.dir === 'neg' ? '▼ ' : '')}${esc(sel.yoy.text)}</div>
+            <div class="modal-kpi-s">${esc(sel.yoy.ref)}</div>
+          </div>
+        </div>
+
+        <div id="chart-standalone-ind" style="height:310px;"></div>
+        <div class="chart-table-view" id="tbl-standalone-ind"></div>
+
+        <div class="modal-def-box" style="display:flex; flex-direction:column; gap:5px;">
+          <div><strong>Construction / What to Watch:</strong> ${esc(sel.construction || '—')}</div>
+          <div><strong>Primary Source:</strong> ${esc(sel.source || '—')} · <span class="muted">${esc(sel.access_method || '')}</span></div>
+          <div><strong>Why It Matters:</strong> ${esc(sel.why_good || '—')}</div>
+        </div>
+
+        <div class="chart-foot" style="margin-top:12px;">
+          <span>${sel.has_data ? `Live DuckDB (${esc(sel.source_ref)})` : `Catalog ID: ${esc(sel.id)} · Group: ${esc(sel.original_group)}`}</span>
+          <div class="foot-actions">
+            <button class="foot-btn" onclick="toggleTable('standalone-ind', this)">Table</button>
+            <button class="foot-btn" onclick="downloadPNG('chart-standalone-ind', '${esc(sel.id)}')">PNG</button>
+            <button class="foot-btn" onclick="downloadCSV('standalone-ind')">CSV</button>
+          </div>
+        </div>`;
+
+      if (!sel.has_data || !serObj.dates.length) {
+        document.getElementById('chart-standalone-ind').innerHTML = `
+          <div style="height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; border:1px dashed var(--border); border-radius:8px; background:var(--bg-subtle); padding:24px; text-align:center;">
+            <div style="font-weight:600; color:var(--text-primary); margin-bottom:4px;">No automated feed wired yet</div>
+            <div class="muted" style="font-size:12px; max-width:440px;">Source: ${esc(sel.source || '—')} (${esc(sel.access_method || 'Free public source')})</div>
+          </div>`;
+        setTableData('standalone-ind', ['Date', 'Value'], [['—', 'No live data yet']]);
+        return;
+      }
+
+      const c = colors();
+      const sl = sliceSeriesByZoom(serObj.dates, serObj.values);
+      Plotly.react('chart-standalone-ind', [{
+        x: sl.x, y: sl.y, mode: sl.x.length === 1 ? 'markers' : 'lines',
+        name: sel.name, line: { color: c.blue, width: 2.3 }, marker: { color: c.blue, size: sl.x.length === 1 ? 9 : 4 }
+      }], baseLayout({
+        margin: { l: 58, r: 20, t: 10, b: 30 },
+        yaxis: { title: sel.name.length > 30 ? sel.name.slice(0, 29) + '…' : sel.name, gridcolor: c.grid },
+        showlegend: false
+      }), { responsive: true, displayModeBar: false });
+
+      const step = Math.max(1, Math.floor(sl.x.length / 40));
+      const rows = [];
+      for (let i = 0; i < sl.x.length; i += step) rows.push([sl.x[i], sl.y[i]]);
+      if (sl.x.length > 1 && rows[rows.length - 1][0] !== sl.x[sl.x.length - 1]) rows.push([sl.x[sl.x.length - 1], sl.y[sl.y.length - 1]]);
+      setTableData('standalone-ind', ['Date', sel.name], rows.reverse());
+    }
+
+    function renderConsolidatedSubPage() {
+      if (!CATALOG_VIEWS || !CATALOG_SERIES) return;
+      const d = DOM_INDEXES.catalog.find(x => x.slug === state.activeDomain) || DOM_INDEXES.catalog[0];
+      const cleanName = d.domain.replace(/^\d+\.\s*/, '');
+      document.getElementById('consolidatedHeading').textContent = `${cleanName} — Consolidated Indicators`;
+
+      document.querySelectorAll('#consolidatedTierSeg .seg-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.tf === state.consolidatedTier);
+      });
+
+      const q = (state.consolidatedSearch || '').trim().toLowerCase();
+      const domAll = CATALOG_VIEWS.consolidated.filter(i => i.domain_slug === d.slug);
+      const filtered = domAll.filter(i => {
+        if (state.consolidatedTier !== 'all' && i.tier_code !== state.consolidatedTier) return false;
+        if (q && !(i.name.toLowerCase().includes(q) || (i.what_explains || '').toLowerCase().includes(q))) return false;
+        return true;
+      });
+      const liveInDom = domAll.filter(i => i.has_data).length;
+      document.getElementById('domainViewCountChip').textContent = `${liveInDom}/${domAll.length} live · T1 ${CATALOG_VIEWS.counts.tier_1} · T2 ${CATALOG_VIEWS.counts.tier_2} · T3 ${CATALOG_VIEWS.counts.tier_3}`;
+
+      const listEl = document.getElementById('consolidatedMasterList');
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="muted" style="padding:18px; text-align:center;">No consolidated indicators match this tier/filter.</div>`;
+        document.getElementById('consolidatedInspector').innerHTML = `<div class="muted" style="padding:24px;">Switch Tier or search to inspect a consolidated indicator.</div>`;
+        return;
+      }
+
+      let activeId = state.activeConsolidatedByDomain[d.slug];
+      if (!filtered.some(x => x.id === activeId)) {
+        activeId = (filtered.find(x => x.has_data) || filtered[0]).id;
+        state.activeConsolidatedByDomain[d.slug] = activeId;
+      }
+
+      listEl.innerHTML = filtered.map(comp => {
+        const isActive = comp.id === activeId;
+        const tBadge = `<span class="chip ${comp.tier_code === 'T1' ? 'chip-top3' : (comp.tier_code === 'T2' ? 'chip-warn' : 'chip-outline')}" style="font-size:10px; padding:0 5px; margin-right:5px;">${comp.tier_code}</span>`;
+        return `
+          <div class="ind-list-row ${isActive ? 'active' : ''} ${comp.has_data ? '' : 'muted-row'}" role="option" aria-selected="${isActive}" tabindex="0" onclick="state.activeConsolidatedByDomain['${esc(d.slug)}']='${esc(comp.id)}'; renderConsolidatedSubPage();">
+            <div class="ind-list-name">${tBadge}${esc(comp.name)}</div>
+            <div class="ind-list-right">
+              <div class="ind-list-val">${comp.has_data ? esc(comp.formatted_value) : '<span class="muted" style="font-size:11px;">Pending</span>'}</div>
+              <div class="ind-list-sub muted">${comp.constituent_live}/${comp.constituent_total} live</div>
+            </div>
+          </div>`;
+      }).join('');
+
+      const sel = filtered.find(x => x.id === activeId);
+      const box = document.getElementById('consolidatedInspector');
+      const serObj = CATALOG_SERIES[sel.id] || { dates: [], values: [] };
+
+      const cRows = (sel.constituents || []).map(co => {
+        const clickable = co.standalone_id ? `style="cursor:pointer;" onclick="openStandaloneIndicator('${esc(d.slug)}','${esc(co.standalone_id)}')"` : '';
+        return `
+          <tr ${clickable}>
+            <td style="font-weight:500;">${esc(co.standalone_name || co.label)} ${co.inverted ? '<span class="chip chip-outline" style="font-size:10px; padding:0 4px;">Inv</span>' : ''}</td>
+            <td class="num">${co.weight.toFixed(1)}%</td>
+            <td class="num">${co.has_data ? esc(co.formatted_value) : '<span class="muted">Pending</span>'}</td>
+            <td class="num">${co.has_data ? fmtCatalogArrow(co.direction, co.mom_text) : '<span class="muted">—</span>'}</td>
+            <td>${co.has_data ? esc(co.obs_date_short) : '<span class="muted">—</span>'}</td>
+          </tr>`;
+      }).join('');
+
+      box.innerHTML = `
+        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+          <div>
+            <h3 style="margin:0 0 6px; font-size:16px; font-weight:700; color:var(--text-primary);">${esc(sel.name)}</h3>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="chip ${sel.tier_code === 'T1' ? 'chip-top3' : (sel.tier_code === 'T2' ? 'chip-warn' : 'chip-neutral')}">${esc(sel.tier_label)}</span>
+              <span class="chip chip-outline num">${sel.constituent_live}/${sel.constituent_total} constituents live</span>
+              ${sel.has_data ? `<span class="chip chip-neutral">${esc(sel.obs_date_short)} · ${sel.obs_count} mos</span>` : ''}
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-kpi-grid">
+          <div class="modal-kpi-box">
+            <div class="modal-kpi-k">Current Raw Value (Z-Score)</div>
+            <div class="modal-kpi-v">${esc(sel.formatted_value)}</div>
+            <div class="modal-kpi-s">${sel.has_data ? esc(sel.obs_date_short) + (sel.data_age_days === 0 ? ' · today' : ` · ${sel.data_age_days}d ago`) : 'No live constituents'}</div>
+          </div>
+          <div class="modal-kpi-box">
+            <div class="modal-kpi-k">MoM</div>
+            <div class="modal-kpi-v ${sel.mom.dir === 'pos' ? 'trend-up' : (sel.mom.dir === 'neg' ? 'trend-down' : 'muted')}">${sel.mom.dir === 'pos' ? '▲ ' : (sel.mom.dir === 'neg' ? '▼ ' : '')}${esc(sel.mom.text)}</div>
+            <div class="modal-kpi-s">${esc(sel.mom.ref)}</div>
+          </div>
+          <div class="modal-kpi-box">
+            <div class="modal-kpi-k">YoY</div>
+            <div class="modal-kpi-v ${sel.yoy.dir === 'pos' ? 'trend-up' : (sel.yoy.dir === 'neg' ? 'trend-down' : 'muted')}">${sel.yoy.dir === 'pos' ? '▲ ' : (sel.yoy.dir === 'neg' ? '▼ ' : '')}${esc(sel.yoy.text)}</div>
+            <div class="modal-kpi-s">${esc(sel.yoy.ref)}</div>
+          </div>
+        </div>
+
+        <div id="chart-consolidated-ind" style="height:280px;"></div>
+        <div class="chart-table-view" id="tbl-consolidated-ind"></div>
+
+        <div style="margin-top:14px;">
+          <div style="font-size:12px; font-weight:600; color:var(--text-primary); margin-bottom:6px;">Constituent Single Indicators <span class="muted" style="font-weight:400;">(click any row to open in Standalone Indicators)</span></div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead><tr><th>Standalone Indicator</th><th class="num">Weight</th><th class="num">Latest Value</th><th class="num">MoM</th><th>Obs Date</th></tr></thead>
+              <tbody>${cRows}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="modal-def-box" style="display:flex; flex-direction:column; gap:5px;">
+          <div><strong>How It Is Created:</strong> ${esc(sel.formula || '—')}</div>
+          <div><strong>Why Single Composite:</strong> ${esc(sel.why_single || '—')}</div>
+          <div><strong>What It Explains:</strong> ${esc(sel.what_explains || '—')}</div>
+        </div>
+
+        <div class="chart-foot" style="margin-top:12px;">
+          <span>Live Equal/Weighted Z-Score across ${sel.constituent_live} live DuckDB series · ${esc(sel.id)}</span>
+          <div class="foot-actions">
+            <button class="foot-btn" onclick="toggleTable('consolidated-ind', this)">Table</button>
+            <button class="foot-btn" onclick="downloadPNG('chart-consolidated-ind', '${esc(sel.id)}')">PNG</button>
+            <button class="foot-btn" onclick="downloadCSV('consolidated-ind')">CSV</button>
+          </div>
+        </div>`;
+
+      if (!sel.has_data || !serObj.dates.length) {
+        document.getElementById('chart-consolidated-ind').innerHTML = `
+          <div style="height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; border:1px dashed var(--border); border-radius:8px; background:var(--bg-subtle); padding:24px; text-align:center;">
+            <div style="font-weight:600; color:var(--text-primary); margin-bottom:4px;">Insufficient live constituents for composite series</div>
+            <div class="muted" style="font-size:12px;">Currently ${sel.constituent_live}/${sel.constituent_total} constituents have live feeds wired.</div>
+          </div>`;
+        setTableData('consolidated-ind', ['Date', 'Composite Z-Score'], [['—', 'No live data yet']]);
+        return;
+      }
+
+      const c = colors();
+      const sl = sliceSeriesByZoom(serObj.dates, serObj.values);
+      Plotly.react('chart-consolidated-ind', [{
+        x: sl.x, y: sl.y, mode: sl.x.length === 1 ? 'markers' : 'lines',
+        name: sel.name, line: { color: c.blue, width: 2.3 }, marker: { color: c.blue, size: sl.x.length === 1 ? 9 : 4 }
+      }], baseLayout({
+        margin: { l: 54, r: 20, t: 10, b: 30 },
+        yaxis: { title: 'Composite Z-Score (σ)', gridcolor: c.grid },
+        shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 0, y1: 0, line: { color: c.zero, dash: 'dash', width: 1.1 } }],
+        showlegend: false
+      }), { responsive: true, displayModeBar: false });
+
+      const step = Math.max(1, Math.floor(sl.x.length / 40));
+      const rows = [];
+      for (let i = 0; i < sl.x.length; i += step) rows.push([sl.x[i], sl.y[i]]);
+      if (sl.x.length > 1 && rows[rows.length - 1][0] !== sl.x[sl.x.length - 1]) rows.push([sl.x[sl.x.length - 1], sl.y[sl.y.length - 1]]);
+      setTableData('consolidated-ind', ['Date', 'Composite Z-Score'], rows.reverse());
+    }
+
     async function renderDomainStudio() {
       const c = colors();
       const allComp = DOM_INDEXES.catalog.map(d => computeDomainSeries(d.slug));
       const cm = allComp.find(x => x.cat.slug === state.activeDomain) || allComp[0];
       const d = cm.cat;
 
-      document.getElementById('studioDomainRibbon').innerHTML = allComp.map(x => `
-        <button class="domain-pill ${x.cat.slug === d.slug ? 'active' : ''}" role="tab" aria-selected="${x.cat.slug === d.slug}" onclick="state.activeDomain='${esc(x.cat.slug)}'; renderDomainStudio();">
-          <span>${x.cat.domain_num}. ${esc(x.cat.short_name)}</span>
-          <span class="num" style="opacity:0.9;">${x.cur !== null ? x.cur.toFixed(0) : '—'}</span>
-          ${x.custom ? '<span class="pill-dot" title="Custom weights active"></span>' : ''}
-        </button>`).join('');
+      document.querySelectorAll('#domainViewModeBar .seg-btn').forEach(b => {
+        const active = b.dataset.dview === state.domainSubPage;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', String(active));
+      });
+      document.getElementById('domainViewStandalone').style.display = state.domainSubPage === 'standalone' ? 'block' : 'none';
+      document.getElementById('domainViewConsolidated').style.display = state.domainSubPage === 'consolidated' ? 'block' : 'none';
+      document.getElementById('domainViewStudio').style.display = state.domainSubPage === 'studio' ? 'block' : 'none';
+
+      if (state.domainSubPage === 'standalone' || state.domainSubPage === 'consolidated') {
+        try {
+          await ensureCatalogLoaded();
+        } catch (err) {
+          document.getElementById(state.domainSubPage === 'standalone' ? 'standaloneInspector' : 'consolidatedInspector').innerHTML = `<div class="neg" style="padding:20px;">Failed to load catalog data: ${esc(err.message)}</div>`;
+          return;
+        }
+        renderDomainStudioRibbon(allComp);
+        if (state.domainSubPage === 'standalone') renderStandaloneSubPage();
+        else renderConsolidatedSubPage();
+        return;
+      }
+
+      document.getElementById('domainViewCountChip').textContent = `Live Index: ${cm.cur !== null ? cm.cur.toFixed(1) : '—'} / 100`;
+      renderDomainStudioRibbon(allComp);
 
       renderDomainIndicatorTiles(cm);
 
@@ -2599,7 +3024,7 @@
         <tbody>${filtered.length ? filtered.map(r => `
           <tr>
             <td>
-              <button class="domain-name-btn" style="font-size:12.5px;" onclick="state.activeDomain='${esc(r.slug)}'; state.activeIndByDomain['${esc(r.slug)}']='${esc(r.ind.indicator_id)}'; switchPage('domains');">${esc(r.ind.display_name)}</button>
+              <button class="domain-name-btn" style="font-size:12.5px;" onclick="state.activeDomain='${esc(r.slug)}'; state.domainSubPage='studio'; state.activeIndByDomain['${esc(r.slug)}']='${esc(r.ind.indicator_id)}'; switchPage('domains');">${esc(r.ind.display_name)}</button>
             </td>
             <td>
               <div style="font-weight:500;">${esc(r.domain)}</div>
