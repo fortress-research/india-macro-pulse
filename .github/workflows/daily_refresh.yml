@@ -1,11 +1,9 @@
 name: Daily Macro Refresh & Deploy Pages
 
 on:
-  schedule:
-    # 08:30 IST (03:00 UTC) Mon-Sat: overnight FRED / World Bank / global prints
-    - cron: "0 3 * * 1-6"
-    # 19:30 IST (14:00 UTC) Mon-Fri: post-NSE / FBIL / RBI / MoSPI close
-    - cron: "0 14 * * 1-5"
+  # Cloud cron disabled so US-IP GitHub runners never overwrite the richer
+  # India-IP data pushed by scripts/office_daily_refresh.ps1 -> deploy_pages.yml.
+  # Keep workflow_dispatch available for manual cloud fallback runs if needed.
   workflow_dispatch:
     inputs:
       mode:
