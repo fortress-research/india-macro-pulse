@@ -89,6 +89,7 @@ def parse_rbi_psi_excel(raw_bytes: bytes) -> list[ObservationRecord]:
         ("3.3 netc", "NPCI_FASTAG_VOL", "NPCI_FASTAG_VAL"),
         ("3.2 nach dr", "NPCI_NACH_VOL", "NPCI_NACH_VAL"),
         ("2.4 nach cr", "NPCI_NACH_CR_VOL", "NPCI_NACH_CR_VAL"),
+        ("3.1.1 credit card", "RBI_PSI_CC_VOL", "RBI_PSI_CC_VAL"),
     ]
 
     records: list[ObservationRecord] = []

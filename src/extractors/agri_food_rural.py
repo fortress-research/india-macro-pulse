@@ -111,36 +111,49 @@ def parse_cwc_reservoir_pdf(raw_bytes: bytes, *, obs_date: dt.date | None = None
     return records
 
 
-def _extract_cwc_reservoir(session: Any) -> ExtractorBundle:
+def _extract_cwc_reservoir(session: Any, *, mode: str = "daily") -> list[ExtractorBundle]:
     last_err: Exception | None = None
     for url in CWC_RESERVOIR_URLS:
         try:
             resp = fetch_with_retry(url, session=session, timeout=25)
             pdfs = re.findall(r'href=["\']([^"\']+\.pdf[^"\']*)["\']', resp.text, re.I)
             dated: list[tuple[str, str]] = []
+            seen_u: set[str] = set()
             for p_link in pdfs:
                 fname = p_link.split("/")[-1].lower()
                 if "bulletin" not in fname and not fname.startswith("fb-"):
                     continue
                 m = re.search(r"(\d{2})-?(\d{2})-?(\d{4})", fname)
                 if m:
-                    dated.append((f"{m.group(3)}{m.group(2)}{m.group(1)}", urljoin(url, p_link)))
+                    full_u = urljoin(url, p_link)
+                    if full_u not in seen_u:
+                        seen_u.add(full_u)
+                        dated.append((f"{m.group(3)}{m.group(2)}{m.group(1)}", full_u))
             dated.sort(reverse=True)
             if not dated:
                 raise ValueError(f"No dated CWC reservoir bulletin PDF found on {url}")
 
-            pdf_url = dated[0][1]
-            pdf_resp = fetch_with_retry(pdf_url, session=session, timeout=35)
-            records = parse_cwc_reservoir_pdf(pdf_resp.content)
-            obs_tag = records[0]["obs_date"].isoformat() if isinstance(records[0]["obs_date"], dt.date) else dt.date.today().isoformat()
-            logger.info("CWC Reservoir Bulletin (%s) -> %d rows", obs_tag, len(records))
-            return {
-                "filename": f"cwc_reservoir_{obs_tag}.pdf",
-                "raw_bytes": pdf_resp.content,
-                "native_freq": "W",
-                "records": records,
-                "source_url": pdf_url,
-            }
+            limit = 26 if mode == "backfill" else 1
+            bundles: list[ExtractorBundle] = []
+            for _, pdf_url in dated[:limit]:
+                try:
+                    pdf_resp = fetch_with_retry(pdf_url, session=session, timeout=35)
+                    records = parse_cwc_reservoir_pdf(pdf_resp.content)
+                    obs_tag = records[0]["obs_date"].isoformat() if isinstance(records[0]["obs_date"], dt.date) else dt.date.today().isoformat()
+                    bundles.append(
+                        {
+                            "filename": f"cwc_reservoir_{obs_tag}.pdf",
+                            "raw_bytes": pdf_resp.content,
+                            "native_freq": "W",
+                            "records": records,
+                            "source_url": pdf_url,
+                        }
+                    )
+                except Exception as exc:
+                    logger.warning("Skipping CWC PDF %s: %s", pdf_url, exc)
+            if bundles:
+                logger.info("CWC Reservoir Bulletin (%s) -> %d weekly issues", mode, len(bundles))
+                return bundles
         except Exception as exc:
             last_err = exc
     raise RuntimeError(f"CWC Reservoir Bulletin failed: {last_err}")
@@ -344,12 +357,12 @@ def extract(mode: str = "daily") -> list[ExtractorBundle]:
 
     try:
         for name, fn in (
-            ("CWC Reservoir PDF", lambda: _extract_cwc_reservoir(session)),
-            ("DCA Daily Retail Food", lambda: _extract_dca_food(session)),
-            ("FCI Foodgrain Stocks", lambda: _extract_fci_stocks(session, mode=mode)),
+            ("CWC Reservoir PDF", lambda: _extract_cwc_reservoir(session, mode=mode)),
+            ("DCA Daily Retail Food", lambda: [_extract_dca_food(session)]),
+            ("FCI Foodgrain Stocks", lambda: [_extract_fci_stocks(session, mode=mode)]),
         ):
             try:
-                bundles.append(fn())
+                bundles.extend(fn())
             except Exception as exc:
                 logger.error("agri_food_rural sub-feed FAILED [%s]: %s", name, exc)
                 errors.append(f"{name}: {exc}")

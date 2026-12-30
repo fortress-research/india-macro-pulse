@@ -110,7 +110,13 @@ INDICATOR_SPECS: dict[str, IndicatorSpec] = {
     "D4_04_GSEC_CURVE_SLOPE": IndicatorSpec("level", "INDIA_GSEC_10Y_MONTHLY"),
     "D4_05_CP_CD_TBILL_SPREAD": IndicatorSpec("level", "FBIL_TBILL_91D"),
     "D4_06_WACR_TREPS_CORRIDOR": IndicatorSpec(
-        "spread_level", "CCIL_WACR_CALL_MONEY", "RBI_POLICY_REPO_RATE", scale=100.0
+        "spread_level",
+        "CCIL_WACR_CALL_MONEY",
+        "RBI_POLICY_REPO_RATE",
+        scale=100.0,
+        backfill_series="FRED_INDIA_CALL_RATE_M",
+        backfill_kind="spread_vs_b",
+        backfill_scale=100.0,
     ),
     "D4_07_RATE_TRANSMISSION": IndicatorSpec("level", "RBI_FRESH_WALR"),
     "D4_08_RBI_FWD_BOOK_OMO_M0": IndicatorSpec("level", "RBI_NET_FX_FORWARD_BOOK"),
@@ -466,6 +472,23 @@ def _attach_historical_backfill(
         m_h["value_latest"] = (m_h["value_latest"] - m_h["yoy_l"]) * spec.backfill_scale
         m_h["value_first_print"] = (m_h["value_first_print"] - m_h["yoy_f"]) * spec.backfill_scale
         hist_out = m_h[["obs_date", "value_latest", "value_first_print"]]
+    elif spec.backfill_kind == "spread_vs_b" and spec.series_b:
+        df_b = store.get_spliced_series(spec.series_b, target_base_year=spec.target_base_b)
+        if df_b.empty:
+            return primary_df
+        df_b["obs_date"] = pd.to_datetime(df_b["obs_date"]).dt.date
+        a_dt = df_h.assign(_dt=pd.to_datetime(df_h["obs_date"])).sort_values("_dt")
+        b_dt = df_b.assign(_dt=pd.to_datetime(df_b["obs_date"])).sort_values("_dt")
+        m_sb = pd.merge_asof(
+            a_dt,
+            b_dt[["_dt", "value_latest", "value_first_print"]],
+            on="_dt",
+            direction="backward",
+            suffixes=("_a", "_b"),
+        ).dropna(subset=["value_latest_a", "value_latest_b"])
+        hist_out = m_sb[["obs_date"]].copy()
+        hist_out["value_latest"] = (m_sb["value_latest_a"] - m_sb["value_latest_b"]) * spec.backfill_scale
+        hist_out["value_first_print"] = (m_sb["value_first_print_a"] - m_sb["value_first_print_b"]) * spec.backfill_scale
     else:
         hist_out = df_h[["obs_date", "value_latest", "value_first_print"]].copy()
         hist_out["value_latest"] *= spec.backfill_scale

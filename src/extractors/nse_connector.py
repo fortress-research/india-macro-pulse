@@ -255,9 +255,31 @@ def _parse_fo_participant_oi_csv(raw_bytes: bytes, fallback_date: dt.date) -> li
     return records
 
 
+def _month_end_weekdays(start_year: int, start_month: int) -> list[list[dt.date]]:
+    """Return candidate last 4 weekdays of each completed month from (start_year, start_month) up to last month."""
+    today = dt.date.today()
+    groups: list[list[dt.date]] = []
+    y, m = start_year, start_month
+    while (y, m) < (today.year, today.month):
+        last_day = (dt.date(y + 1, 1, 1) if m == 12 else dt.date(y, m + 1, 1)) - dt.timedelta(days=1)
+        cands: list[dt.date] = []
+        d = last_day
+        while len(cands) < 4:
+            if d.weekday() < 5:
+                cands.append(d)
+            d -= dt.timedelta(days=1)
+        groups.append(cands)
+        m += 1
+        if m > 12:
+            m = 1
+            y += 1
+    return groups
+
+
 def _extract_public_fo_participant_oi(session: requests.Session, *, mode: str) -> list[ExtractorBundle]:
-    lookback = 30 if mode == "backfill" else 5
+    lookback = 10 if mode == "backfill" else 5
     bundles: list[ExtractorBundle] = []
+    seen_dates: set[dt.date] = set()
 
     for day in recent_weekdays(lookback):
         ddmmyyyy = day.strftime("%d%m%Y")
@@ -269,6 +291,7 @@ def _extract_public_fo_participant_oi(session: requests.Session, *, mode: str) -
             resp.raise_for_status()
             records = _parse_fo_participant_oi_csv(resp.content, fallback_date=day)
             if records:
+                seen_dates.add(day)
                 bundles.append(
                     {
                         "filename": f"fao_participant_oi_{ddmmyyyy}.csv",
@@ -283,6 +306,34 @@ def _extract_public_fo_participant_oi(session: requests.Session, *, mode: str) -
         except requests.RequestException as exc:
             logger.warning("NSE F&O OI fetch failed for %s: %s", day.isoformat(), exc)
         time.sleep(POLITE_DELAY_SECONDS)
+
+    if mode == "backfill":
+        for cands in _month_end_weekdays(2015, 1):
+            for day in cands:
+                if day in seen_dates:
+                    break
+                ddmmyyyy = day.strftime("%d%m%Y")
+                url = NSE_FO_OI_URL_TMPL.format(ddmmyyyy=ddmmyyyy)
+                try:
+                    resp = session.get(url, timeout=15)
+                    if resp.status_code != 200:
+                        continue
+                    records = _parse_fo_participant_oi_csv(resp.content, fallback_date=day)
+                    if records:
+                        seen_dates.add(day)
+                        bundles.append(
+                            {
+                                "filename": f"fao_participant_oi_{ddmmyyyy}.csv",
+                                "raw_bytes": resp.content,
+                                "native_freq": "D",
+                                "records": records,
+                                "source_url": url,
+                            }
+                        )
+                        break
+                except requests.RequestException:
+                    continue
+                time.sleep(0.15)
 
     if not bundles:
         raise ValueError("NSE F&O Participant OI archive returned zero trading days")
@@ -336,8 +387,9 @@ def _parse_mtf_zip(raw_bytes: bytes, fallback_date: dt.date) -> list[Observation
 
 
 def _extract_public_mtf(session: requests.Session, *, mode: str) -> list[ExtractorBundle]:
-    lookback = 30 if mode == "backfill" else 5
+    lookback = 10 if mode == "backfill" else 5
     bundles: list[ExtractorBundle] = []
+    seen_dates: set[dt.date] = set()
 
     for day in recent_weekdays(lookback):
         ddmmyy = day.strftime("%d%m%y")
@@ -349,6 +401,7 @@ def _extract_public_mtf(session: requests.Session, *, mode: str) -> list[Extract
             resp.raise_for_status()
             records = _parse_mtf_zip(resp.content, fallback_date=day)
             if records:
+                seen_dates.add(day)
                 bundles.append(
                     {
                         "filename": f"mrg_trading_{ddmmyy}.zip",
@@ -363,6 +416,34 @@ def _extract_public_mtf(session: requests.Session, *, mode: str) -> list[Extract
         except (requests.RequestException, zipfile.BadZipFile) as exc:
             logger.warning("NSE MTF fetch failed for %s: %s", day.isoformat(), exc)
         time.sleep(POLITE_DELAY_SECONDS)
+
+    if mode == "backfill":
+        for cands in _month_end_weekdays(2022, 1):
+            for day in cands:
+                if day in seen_dates:
+                    break
+                ddmmyy = day.strftime("%d%m%y")
+                url = NSE_MTF_URL_TMPL.format(ddmmyy=ddmmyy)
+                try:
+                    resp = session.get(url, timeout=15)
+                    if resp.status_code != 200:
+                        continue
+                    records = _parse_mtf_zip(resp.content, fallback_date=day)
+                    if records:
+                        seen_dates.add(day)
+                        bundles.append(
+                            {
+                                "filename": f"mrg_trading_{ddmmyy}.zip",
+                                "raw_bytes": resp.content,
+                                "native_freq": "D",
+                                "records": records,
+                                "source_url": url,
+                            }
+                        )
+                        break
+                except (requests.RequestException, zipfile.BadZipFile):
+                    continue
+                time.sleep(0.15)
 
     if not bundles:
         raise ValueError("NSE MTF Margin Trading archive returned zero trading days")

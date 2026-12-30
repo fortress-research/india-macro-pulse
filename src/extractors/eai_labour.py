@@ -18,6 +18,7 @@ import io
 import json
 import logging
 import re
+import time
 from typing import Any
 from urllib.parse import urljoin
 
@@ -81,6 +82,8 @@ WPI_SUBGROUPS: dict[str, str] = {
     "manufacture of other non-metallic mineral products": "EAI_WPI_MFG_NONMETALLIC_CEMENT",
     "manufacture of rubber and plastics products": "EAI_WPI_MFG_RUBBER_PLASTICS",
     "manufacture of chemicals and chemical products": "EAI_WPI_MFG_CHEMICALS",
+    "manufacture of coke and refined petroleum products": "EAI_WPI_MFG_PETROLEUM_COKE",
+    "coke and refined petroleum products": "EAI_WPI_MFG_PETROLEUM_COKE",
 }
 
 
@@ -261,7 +264,7 @@ def _extract_wpi(*, mode: str = "daily") -> ExtractorBundle:
             ("2022-23", list(range(2023, cur_year + 1)) if mode == "backfill" else [cur_year - 1, cur_year]),
         ]
         if mode == "backfill":
-            base_year_plans.append(("2011-12", list(range(2016, cur_year + 1))))
+            base_year_plans.append(("2011-12", list(range(2012, cur_year + 1))))
 
         for base_y, years in base_year_plans:
             for yr in years:
@@ -278,6 +281,7 @@ def _extract_wpi(*, mode: str = "daily") -> ExtractorBundle:
                         break
                     _ingest_wpi_rows(rows, default_base_year=base_y)
                     meta = payload.get("meta_data") or {}
+                    time.sleep(0.55)
                     if page >= int(meta.get("totalPages") or 1):
                         break
 

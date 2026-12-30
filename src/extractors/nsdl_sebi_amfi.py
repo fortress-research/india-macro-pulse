@@ -261,6 +261,8 @@ def _extract_amfi_monthly_aum_pdf(session: Any, *, mode: str = "daily") -> list[
       - `AMFI_ACTIVE_MF_CASH_PCT`: (Overnight + Liquid + Money Market AUM) / Grand Total AUM * 100
       - `AMFI_SMID_EQUITY_SHARE_PCT`: (Mid Cap + Small Cap AUM) / Sub Total II Equity AUM * 100
       - `AMFI_EQUITY_NET_INFLOW_CR`: Sub Total II Equity Net Inflow (Rs Cr)
+      - `AMFI_DEBT_MF_NET_INFLOW_CR`: Sub Total I Debt Net Inflow (Rs Cr)
+      - `AMFI_EQUITY_REDEMPTION_SALES_RATIO`: Sub Total II Equity Redemption / Funds Mobilized * 100
       - `AMFI_TOTAL_AUM_CR`: Grand Total Industry AUM (Rs Cr)
     """
     page_resp = fetch_with_retry(AMFI_MONTHLY_URL, session=session, timeout=25)
@@ -269,13 +271,27 @@ def _extract_amfi_monthly_aum_pdf(session: Any, *, mode: str = "daily") -> list[
             re.findall(r"https?://portal\.amfiindia\.com/spages/am[a-z]{3}20\d{2}repo\.pdf", page_resp.text, re.I)
         )
     )
+    if mode == "backfill":
+        today = dt.date.today()
+        y, m = today.year, today.month
+        for _ in range(96):  # Back to ~2019 (standardized AMFI category format)
+            m -= 1
+            if m == 0:
+                m = 12
+                y -= 1
+            if y < 2019 or (y == 2019 and m < 4):
+                break
+            mon_abbr = dt.date(y, m, 1).strftime("%b").lower()
+            cand = f"https://portal.amfiindia.com/spages/am{mon_abbr}{y}repo.pdf"
+            if cand.lower() not in {u.lower() for u in pdf_urls}:
+                pdf_urls.append(cand)
     if not pdf_urls:
         raise ValueError("AMFI monthly research page did not list any am{mon}{yyyy}repo.pdf links")
 
-    limit = 18 if mode == "backfill" else 1
+    target_urls = pdf_urls if mode == "backfill" else pdf_urls[:1]
     bundles: list[ExtractorBundle] = []
 
-    for pdf_url in pdf_urls[:limit]:
+    for pdf_url in target_urls:
         m_fn = re.search(r"am([a-z]{3})(20\d{2})repo\.pdf", pdf_url, re.I)
         if not m_fn:
             continue
@@ -286,8 +302,8 @@ def _extract_amfi_monthly_aum_pdf(session: Any, *, mode: str = "daily") -> list[
             continue
 
         try:
-            resp = fetch_with_retry(pdf_url, session=session, timeout=30)
-            if resp.content[:4] != b"%PDF":
+            resp = session.get(pdf_url, verify=False, timeout=25)
+            if resp.status_code != 200 or resp.content[:4] != b"%PDF":
                 continue
             with pdfplumber.open(io.BytesIO(resp.content)) as pdf:
                 tables = pdf.pages[0].extract_tables() or []
@@ -298,23 +314,37 @@ def _extract_amfi_monthly_aum_pdf(session: Any, *, mode: str = "daily") -> list[
             smid_aum = 0.0
             equity_aum: float | None = None
             equity_net_inflow: float | None = None
+            equity_mobilized: float | None = None
+            equity_redemption: float | None = None
+            debt_net_inflow: float | None = None
             grand_total_aum: float | None = None
 
             for tbl in tables:
                 for row in tbl:
-                    if not row or len(row) < 8:
+                    if not row or len(row) < 7:
                         continue
-                    label = re.sub(r"\s+", " ", str(row[1] or "")).strip().lower()
-                    # Col 6 = Net Inflow/Outflow, Col 7 = Net AUM as on month-end (Rs Cr)
-                    aum = _clean_pdf_num(row[7])
-                    net_flow = _clean_pdf_num(row[6])
+                    label = re.sub(r"\s+", " ", str(row[1] or row[0] or "")).strip().lower()
+                    # Col 4 = Funds Mobilized, Col 5 = Repurchase/Redemption, Col 6 = Net Inflow, Col 7 = Net AUM
+                    mobilized = _clean_pdf_num(row[4]) if len(row) > 4 else None
+                    redemption = _clean_pdf_num(row[5]) if len(row) > 5 else None
+                    net_flow = _clean_pdf_num(row[6]) if len(row) > 6 else None
+                    aum = _clean_pdf_num(row[7]) if len(row) > 7 else None
+                    if aum is None and len(row) == 7:
+                        aum = _clean_pdf_num(row[6])
+                        net_flow = _clean_pdf_num(row[5])
+
                     if label in {"overnight fund", "liquid fund", "money market fund"} and aum is not None:
                         cash_aum += aum
                     elif label in {"mid cap fund", "small cap fund"} and aum is not None:
                         smid_aum += aum
-                    elif label == "sub total - ii" and equity_aum is None and aum is not None:
+                    elif label.startswith("sub total - i") and not label.startswith("sub total - ii") and not label.startswith("sub total - iv") and debt_net_inflow is None:
+                        if net_flow is not None:
+                            debt_net_inflow = net_flow
+                    elif label.startswith("sub total - ii") and equity_aum is None and aum is not None:
                         equity_aum = aum
                         equity_net_inflow = net_flow
+                        equity_mobilized = mobilized
+                        equity_redemption = redemption
                     elif label == "grand total" and aum is not None:
                         grand_total_aum = aum
 
@@ -347,6 +377,24 @@ def _extract_amfi_monthly_aum_pdf(session: Any, *, mode: str = "daily") -> list[
                         "series_id": "AMFI_EQUITY_NET_INFLOW_CR",
                         "obs_date": obs_date,
                         "value": round(equity_net_inflow, 2),
+                        "base_year": "NA",
+                    }
+                )
+            if debt_net_inflow is not None:
+                records.append(
+                    {
+                        "series_id": "AMFI_DEBT_MF_NET_INFLOW_CR",
+                        "obs_date": obs_date,
+                        "value": round(debt_net_inflow, 2),
+                        "base_year": "NA",
+                    }
+                )
+            if equity_mobilized and equity_mobilized > 0 and equity_redemption is not None:
+                records.append(
+                    {
+                        "series_id": "AMFI_EQUITY_REDEMPTION_SALES_RATIO",
+                        "obs_date": obs_date,
+                        "value": round((equity_redemption / equity_mobilized) * 100.0, 2),
                         "base_year": "NA",
                     }
                 )

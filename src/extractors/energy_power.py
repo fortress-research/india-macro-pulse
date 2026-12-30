@@ -171,6 +171,8 @@ def parse_ppac_flash_pdf(raw_bytes: bytes, *, obs_date: dt.date | None = None) -
         ("PPAC_DIESEL_CONSUMPTION_TMT", r"(?:HSD|Diesel)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)"),
         ("PPAC_PETROL_CONSUMPTION_TMT", r"(?:MS|Petrol)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)"),
         ("PPAC_BITUMEN_CONSUMPTION_TMT", r"Bitumen\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)"),
+        ("PPAC_LPG_CONSUMPTION_TMT", r"\bLPG\b\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)"),
+        ("PPAC_ATF_CONSUMPTION_TMT", r"\bATF\b\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)"),
     ]
     for s_id, pat in patterns:
         m = re.search(pat, full_text, re.I)
@@ -200,6 +202,8 @@ def parse_ppac_consumption_excel(raw_bytes: bytes) -> list[ObservationRecord]:
         "ms": "PPAC_PETROL_CONSUMPTION_TMT",
         "petrol": "PPAC_PETROL_CONSUMPTION_TMT",
         "bitumen": "PPAC_BITUMEN_CONSUMPTION_TMT",
+        "lpg": "PPAC_LPG_CONSUMPTION_TMT",
+        "atf": "PPAC_ATF_CONSUMPTION_TMT",
     }
     for row in rows:
         if not row or not row[0]:

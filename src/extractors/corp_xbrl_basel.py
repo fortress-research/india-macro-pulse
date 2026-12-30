@@ -369,6 +369,10 @@ def extract(
             records.append(
                 {"series_id": "XBRL_CORE_PAT_TOTAL", "obs_date": obs_date, "value": vals["core_pat"], "base_year": "NA"}
             )
+        if vals["core_ebitda"] != 0:
+            records.append(
+                {"series_id": "XBRL_CORE_EBITDA_TOTAL", "obs_date": obs_date, "value": vals["core_ebitda"], "base_year": "NA"}
+            )
         if vals["total_pat"] != 0:
             records.append(
                 {"series_id": "XBRL_UNIVERSE_PAT_TOTAL", "obs_date": obs_date, "value": vals["total_pat"], "base_year": "NA"}
@@ -544,6 +548,7 @@ def extract(
 
         # Sub-feed 4: NSE Corporate Announcements Earnings Call Transcript PDFs -> Concall Diffusion (D9_10)
         concall_scores: list[float] = []
+        concall_neg_scores: list[float] = []
         concall_dates: list[dt.date] = []
         concall_raw: list[dict[str, Any]] = []
         for sym in core_symbols[:6]:
@@ -578,8 +583,11 @@ def extract(
                 an_dt = _parse_nse_date(str(pdf_item.get("an_dt") or "")[:11]) or dt.date.today()
                 recs = parse_concall_transcript_pdf(pdf_resp.content, obs_date=an_dt)
                 net_rec = next((r for r in recs if r["series_id"] == "CONCALL_DIFFUSION_NET"), None)
+                neg_rec = next((r for r in recs if r["series_id"] == "CONCALL_DESTOCK_CHINA_HITS"), None)
                 if net_rec is not None:
                     concall_scores.append(float(net_rec["value"]))
+                    if neg_rec is not None:
+                        concall_neg_scores.append(float(neg_rec["value"]))
                     concall_dates.append(an_dt)
                     concall_raw.append({"symbol": sym, "date": an_dt.isoformat(), "url": pdf_url, "net": net_rec["value"]})
                 time.sleep(0.15)
@@ -589,19 +597,30 @@ def extract(
         if concall_scores:
             obs_c = max(concall_dates)
             avg_diff = round(sum(concall_scores) / len(concall_scores), 2)
+            concall_recs: list[ObservationRecord] = [
+                {
+                    "series_id": "CONCALL_DIFFUSION_NET",
+                    "obs_date": obs_c,
+                    "value": avg_diff,
+                    "base_year": "NA",
+                }
+            ]
+            if concall_neg_scores:
+                avg_neg = round(sum(concall_neg_scores) / len(concall_neg_scores), 2)
+                concall_recs.append(
+                    {
+                        "series_id": "CONCALL_DESTOCKING_CHINA",
+                        "obs_date": obs_c,
+                        "value": avg_neg,
+                        "base_year": "NA",
+                    }
+                )
             bundles.append(
                 {
                     "filename": f"nse_concall_diffusion_{obs_c.isoformat()}.json",
                     "raw_bytes": json.dumps(concall_raw, ensure_ascii=False).encode("utf-8"),
                     "native_freq": "Q",
-                    "records": [
-                        {
-                            "series_id": "CONCALL_DIFFUSION_NET",
-                            "obs_date": obs_c,
-                            "value": avg_diff,
-                            "base_year": "NA",
-                        }
-                    ],
+                    "records": concall_recs,
                     "source_url": NSE_ANNOUNCEMENTS_URL,
                 }
             )
