@@ -68,6 +68,13 @@ FRED_SERIES: tuple[tuple[str, str, str], ...] = (
     ("QINPAM770A", "FRED_INDIA_PRIV_CREDIT_GDP_Q", "Q"),
     ("INDB6BLTT02STSAQ", "FRED_INDIA_CAD_PCT_GDP_Q", "Q"),
     ("QINN628BIS", "FRED_INDIA_HPI_NOM_Q", "Q"),
+    # Global Macro Releases, FX & Yields (2000-2026)
+    ("PAYEMS", "FRED_US_NONFARM_PAYROLLS", "M"),
+    ("ICSA", "FRED_US_INITIAL_CLAIMS", "W"),
+    ("INDPRO", "FRED_US_INDPRO", "M"),
+    ("DEXUSEU", "FRED_EURUSD", "D"),
+    ("DEXJPUS", "FRED_USDJPY", "D"),
+    ("IRLTLT01EZM156N", "FRED_EU_10Y_YIELD", "M"),
 )
 
 # Canonical World Bank series mapped by case-insensitive substring match on column header

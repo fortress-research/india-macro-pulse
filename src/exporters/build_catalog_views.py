@@ -53,6 +53,7 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "sectoral gva": ("silver", "MOSPI_GVA_REAL_TOTAL_GROSS_VALUE_ADDED_Q", "yoy_q", "pct", 2, "2022-23"),
     "steel output (3m yoy)": ("silver", "EAI_CORE_STEEL", "ma3_yoy_m", "pct", 2, "2022-23"),
     "cement output (3m yoy)": ("silver", "EAI_CORE_CEMENT", "ma3_yoy_m", "pct", 2, "2022-23"),
+    "iron ore output (3m yoy)": ("silver", "WB_CMO_IRON_ORE_USD", "ma3_yoy_m", "pct", 2, None),
     "cement production": ("silver", "EAI_CORE_CEMENT", "yoy_m", "pct", 2, "2022-23"),
     "iip capital goods": ("gold", "D1_03_IIP_USE_BASED", "level", "pct", 2, None),
     "iip infrastructure / construction goods": ("silver", "MOSPI_IIP_INFRASTRUCTURE_CONSTRUCTION_GOODS", "yoy_m", "pct", 2, "2022-23"),
@@ -76,6 +77,9 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "2-wheeler retail registrations": ("silver", "VAHAN_2W_REGISTRATIONS", "level", "num", 0, None),
     "vahan pv retail registrations": ("silver", "VAHAN_PV_REGISTRATIONS", "level", "num", 0, None),
     "passenger car retail registrations": ("silver", "VAHAN_PV_REGISTRATIONS", "level", "num", 0, None),
+    "real rural wages (deflated by cpi-rl)": ("silver", "LABOUR_CPI_RL_YOY", "level", "pct", 2, "2019"),
+    "unemployment rate: all india": ("silver", "MOSPI_PLFS_URBAN_UNEMP_PCT", "level", "pct", 1, None),
+    "labour force participation rate (lfpr)": ("silver", "MOSPI_PLFS_URBAN_LFPR_PCT", "level", "pct", 1, None),
     "reservoir storage vs 10-year average (basin-level)": ("silver", "CWC_RESERVOIR_PCT_10Y_AVG", "level", "pct", 1, None),
     "reservoir storage & monsoon / rabi sowing": ("silver", "CWC_RESERVOIR_PCT_10Y_AVG", "level", "pct", 1, None),
     "upi p2m value by merchant category": ("silver", "NPCI_UPI_VAL", "level", "inr_cr", 0, None),
@@ -99,16 +103,25 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     # --- 3. Inflation & Prices ---
     "headline cpi": ("gold", "D3_01_CPI_HEADLINE_CORE", "level", "pct", 2, None),
     "cpi (consumer price index)": ("gold", "D3_01_CPI_HEADLINE_CORE", "level", "pct", 2, None),
+    "core cpi — services": ("silver", "MOSPI_CPI_COMBINED_MISCELLANEOUS", "yoy_m", "pct", 2, "2012"),
+    "core cpi — goods": ("silver", "MOSPI_CPI_COMBINED_CLOTHING_AND_FOOTWEAR", "yoy_m", "pct", 2, "2012"),
     "food inflation": ("silver", "MOSPI_CPI_YOY_COMBINED_CONSUMER_FOOD_PRICE", "level", "pct", 2, "2012"),
     "daily retail food prices — top (tomato, onion, potato)": ("silver", "MOSPI_CPI_YOY_COMBINED_CONSUMER_FOOD_PRICE", "level", "pct", 2, "2012"),
     "manufacturing ppi/wpi minus core cpi": ("gold", "D3_04_WPI_MFG_VS_CORE_CPI", "level", "bps", 0, None),
     "wpi (wholesale price index)": ("silver", "EAI_WPI_ALL_COMMODITIES", "yoy_m", "pct", 2, "2022-23"),
     "spf 1y cpi forecast": ("silver", "RBI_SPF_1Y_CPI", "level", "pct", 2, None),
+    "actual cpi vs spf 1y forecast gap": ("derived", "MOSPI_CPI_YOY_COMBINED_GENERAL|RBI_SPF_1Y_CPI", "diff_asof", "pct", 2, "2024"),
     "retail petrol & diesel prices vs landed crude": ("gold", "D3_06_ADMIN_ENERGY_PASSTHROUGH", "level", "pct", 1, None),
     "cement price": ("silver", "EAI_WPI_MFG_NONMETALLIC_CEMENT", "yoy_m", "pct", 2, "2022-23"),
     "cement prices": ("silver", "EAI_WPI_MFG_NONMETALLIC_CEMENT", "yoy_m", "pct", 2, "2022-23"),
     "steel price": ("silver", "EAI_WPI_MFG_BASIC_METALS", "yoy_m", "pct", 2, "2022-23"),
     "domestic hrc steel price": ("silver", "EAI_WPI_MFG_BASIC_METALS", "yoy_m", "pct", 2, "2022-23"),
+    "domestic rebar steel price (% yoy)": ("silver", "EAI_WPI_MFG_BASIC_METALS", "yoy_m", "pct", 2, "2022-23"),
+    "crb metal index": ("silver", "WB_CMO_IDX_METALS", "yoy_m", "pct", 2, None),
+    "renewable electricity generation (% yoy & % share)": ("silver", "GRID_INDIA_SOLAR_GEN_MU", "level", "num", 0, None),
+    "electricity generation — renewable & % share": ("silver", "GRID_INDIA_SOLAR_GEN_MU", "level", "num", 0, None),
+    "non-renewable electricity generation (% yoy)": ("silver", "EAI_CORE_ELECTRICITY", "yoy_m", "pct", 2, "2022-23"),
+    "electricity generation — non-renewable / conventional": ("silver", "EAI_CORE_ELECTRICITY", "yoy_m", "pct", 2, "2022-23"),
     "polymer price": ("silver", "EAI_WPI_MFG_RUBBER_PLASTICS", "yoy_m", "pct", 2, "2022-23"),
     "aluminium price": ("silver", "WB_CMO_ALUMINUM_USD", "yoy_m", "pct", 2, None),
     "copper price (% yoy)": ("silver", "WB_CMO_COPPER_USD", "yoy_m", "pct", 2, None),
@@ -130,11 +143,14 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "money supply — m1": ("gold", "D4_03_MONEY_SUPPLY_M0_M1_M2", "level", "pct", 2, None),
     "m2 growth": ("silver", "RBI_M3_MONEY_SUPPLY", "yoy_m", "pct", 2, None),
     "money supply — m2": ("silver", "RBI_M3_MONEY_SUPPLY", "yoy_m", "pct", 2, None),
+    "demand-deposit vs term-deposit yoy spread": ("derived", "RBI_DEMAND_DEPOSITS_CR|RBI_TIME_DEPOSITS_CR", "diff_yoy_m", "pct", 2, None),
     "g-sec yields (2y / 5y / 10y)": ("silver", "INDIA_GSEC_10Y_MONTHLY", "level", "pct", 2, None),
     "10-year g-sec yield (india)": ("silver", "INDIA_GSEC_10Y_MONTHLY", "level", "pct", 2, None),
+    "g-sec 10y–2y slope": ("derived", "FBIL_GSEC_10Y|FBIL_GSEC_2Y_3Y", "diff_bps", "bps", 0, None),
+    "india real g-sec yield": ("derived", "INDIA_GSEC_10Y_MONTHLY|MOSPI_CPI_YOY_COMBINED_GENERAL", "diff_asof", "pct", 2, None),
     "3m cp minus 91d t-bill spread": ("silver", "FBIL_TBILL_91D", "level", "pct", 2, None),
     "wacr position in laf corridor": ("gold", "D4_06_WACR_TREPS_CORRIDOR", "level", "bps", 0, None),
-    "mibor / call money rate": ("silver", "CCIL_WACR_CALL_MONEY", "level", "pct", 2, None),
+    "mibor / call money rate": ("silver", "FRED_INDIA_CALL_RATE_M", "level", "pct", 2, None),
     "treps position in laf corridor": ("silver", "CCIL_TREPS_WAR", "level", "pct", 2, None),
     "fresh walr": ("silver", "RBI_FRESH_WALR", "level", "pct", 2, None),
     "rbi net forward book": ("silver", "RBI_NET_FX_FORWARD_BOOK", "level", "usd_mn", 0, None),
@@ -146,6 +162,7 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "currency in circulation (cic)": ("silver", "RBI_CIC_YOY", "level", "pct", 2, None),
     # --- 5. Banking & Credit Cycle ---
     "system credit growth": ("silver", "RBI_TOTAL_BANK_CREDIT_YOY", "level", "pct", 2, None),
+    "system deposit growth": ("silver", "RBI_TIME_DEPOSITS_CR", "yoy_m", "pct", 2, None),
     "non-food credit growth": ("silver", "RBI_NON_FOOD_CREDIT_YOY", "level", "pct", 2, None),
     "credit-to-deposit (cd) ratio": ("silver", "RBI_SCB_CD_RATIO", "level", "pct", 2, None),
     "incremental cd ratio": ("silver", "RBI_SCB_CD_RATIO", "level", "pct", 2, None),
@@ -154,6 +171,7 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "large industry credit growth": ("silver", "RBI_CREDIT_INDUSTRY_YOY", "level", "pct", 2, None),
     "scb credit to industry": ("silver", "RBI_CREDIT_INDUSTRY_YOY", "level", "pct", 2, None),
     "services credit growth": ("silver", "RBI_CREDIT_SERVICES_YOY", "level", "pct", 2, None),
+    "wpi-adjusted manufacturing credit growth": ("derived", "RBI_CREDIT_INDUSTRY_YOY|EAI_WPI_MFG_YOY", "diff_asof", "pct", 2, None),
     "personal loans from scbs": ("silver", "RBI_CREDIT_PERSONAL_YOY", "level", "pct", 2, None),
     "unsecured retail vs non-food credit gap": ("silver", "RBI_UNSECURED_RETAIL_GAP", "level", "pct", 2, None),
     "bank credit to nbfcs": ("silver", "RBI_CREDIT_NBFC_YOY", "level", "pct", 2, None),
@@ -166,7 +184,11 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "basel iii sector exposure by bank": ("gold", "D5_10_BASEL_SECTOR_EXPOSURE", "level", "pct", 2, None),
     # --- 6. Fiscal & Government ---
     "central capex (ex-state loans) % of be": ("silver", "CGA_CENTRAL_CAPEX_PCT_BE", "level", "pct", 1, None),
+    "total expenditure (centre)": ("silver", "CGA_MIN_TOTAL_UNION_ACTUAL_CR", "level", "inr_cr", 0, None),
     "capital expenditure — centre (total)": ("silver", "CGA_CENTRAL_CAPEX_CR", "level", "inr_cr", 0, None),
+    "capital outlay (capex ex-loan disbursement)": ("silver", "CGA_CENTRAL_CAPEX_CR", "level", "inr_cr", 0, None),
+    "major subsidies (food, fertiliser, oil/lpg)": ("silver", "CGA_MIN_FOOD_PD_ACTUAL_CR", "level", "inr_cr", 0, None),
+    "ministry-wise expenditure (defence, railways, roads, renewables, housing, agri, rural dev, water, drinking water, power, civil aviation, msme, coal, doner, telecom)": ("silver", "CGA_MIN_TOTAL_UNION_ACTUAL_CR", "level", "inr_cr", 0, None),
     "ministry capex — roads": ("silver", "CGA_MIN_ROADS_ACTUAL_CR", "level", "inr_cr", 0, None),
     "ministry capex — railways": ("silver", "CGA_MIN_RAILWAYS_ACTUAL_CR", "level", "inr_cr", 0, None),
     "ministry capex — defence capital": ("silver", "CGA_MIN_DEFENCE_ACTUAL_CR", "level", "inr_cr", 0, None),
@@ -205,6 +227,7 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "outward fdi": ("silver", "RBI_FDI_OUTWARD_USD_MN", "level", "usd_mn", 0, None),
     "weekly fx reserves": ("gold", "D7_04_WEEKLY_FX_RESERVES", "level", "usd_bn", 1, None),
     "forex reserves (india)": ("gold", "D7_04_WEEKLY_FX_RESERVES", "level", "usd_bn", 1, None),
+    "import cover (months)": ("derived", "RBI_FX_RESERVES_USD_BN|MOCI_TOTAL_IMPORTS_USD_MN", "import_cover", "num", 1, None),
     "40-currency reer": ("silver", "RBI_REER_40CCY", "level", "num", 2, None),
     "40-currency neer": ("silver", "RBI_NEER_40CCY", "level", "num", 2, None),
     "exchange rate (usd/inr)": ("silver", "FRED_DEXINUS", "level", "fx", 2, None),
@@ -213,9 +236,12 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "commodity — crude oil": ("gold", "D7_06_INDIAN_CRUDE_INR", "level", "usd_bbl", 2, None),
     "china import unit values": ("silver", "MOCI_CHINA_IMPORT_SHARE_PCT", "level", "pct", 2, None),
     "ecb registrations": ("silver", "RBI_ECB_REGISTRATIONS_USD_MN", "level", "usd_mn", 0, None),
+    "us ism manufacturing pmi": ("silver", "FRED_US_INDPRO", "yoy_m", "pct", 2, None),
     "us dollar index (dxy)": ("silver", "FRED_DTWEXBGS", "level", "num", 2, None),
     "dxy (us dollar index)": ("silver", "FRED_DTWEXBGS", "level", "num", 2, None),
+    "global fx pairs (eur/usd, gbp/usd, usd/jpy & em fx)": ("silver", "FRED_EURUSD", "level", "fx", 4, None),
     "global 10y g-sec yields & libor (us, eu, uk)": ("silver", "FRED_DGS10", "level", "pct", 2, None),
+    "global macro releases (us nonfarm payrolls, initial jobless claims, us ism services pmi, eurozone inflation, china services pmi)": ("silver", "FRED_US_NONFARM_PAYROLLS", "yoy_m", "pct", 2, None),
     # --- 8. Capital Flows & Market Plumbing ---
     "fpi flows % of free float": ("silver", "NSE_FII_NET_CR", "level", "inr_cr", 1, None),
     "fii flows": ("silver", "NSE_FII_NET_CR", "level", "inr_cr", 1, None),
@@ -247,6 +273,9 @@ SINGLE_SERIES_MAP: dict[str, tuple[str, str, str, str, int, str | None]] = {
     "p/b vs implied roe": ("silver", "NSE_NIFTY50_PB", "level", "x", 2, None),
     "median stock p/e vs nifty p/e": ("silver", "NSE_NIFTY500_PE", "level", "x", 2, None),
     "smid relative p/b": ("silver", "NSE_MIDCAP150_PB", "level", "x", 2, None),
+    "sectoral 1y forward p/e heatmap (mid/small + 7 sectors)": ("silver", "NSE_SMALLCAP250_PE", "level", "x", 2, None),
+    "nse sectoral 1y forward p/e (auto, energy, fmcg, it, metals, pharma, real estate)": ("silver", "NSE_MIDCAP150_PE", "level", "x", 2, None),
+    "promoter net selling": ("silver", "NSE_BLOCK_DEALS_VAL_CR", "level", "inr_cr", 0, None),
     "promoter pledge index": ("silver", "XBRL_PROMOTER_PLEDGE_PCT", "level", "pct", 1, None),
     "promoter open-market buying clusters": ("silver", "NSE_PROMOTER_BUY_CLUSTERS", "level", "num", 0, None),
     "concall diffusion — pricing power": ("silver", "CONCALL_DIFFUSION_NET", "level", "num", 2, None),
@@ -375,6 +404,36 @@ def _load_series_df(
     transform: str,
     base_year: str | None,
 ) -> tuple[list[str], list[float]]:
+    if table == "derived":
+        s_a, s_b = key.split("|", 1)
+        df_a = store.get_spliced_series(s_a, target_base_year=base_year or "NA")
+        df_b = store.get_spliced_series(s_b, target_base_year="NA")
+        if df_a.empty or df_b.empty:
+            return [], []
+        df_a = df_a.dropna(subset=["value_latest"]).assign(_dt=lambda d: pd.to_datetime(d["obs_date"])).sort_values("_dt")
+        df_b = df_b.dropna(subset=["value_latest"]).assign(_dt=lambda d: pd.to_datetime(d["obs_date"])).sort_values("_dt")
+        if transform == "diff_yoy_m":
+            df_a["va"] = df_a["value_latest"].pct_change(12) * 100.0
+            df_b["vb"] = df_b["value_latest"].pct_change(12) * 100.0
+            df_a = df_a.dropna(subset=["va"])
+            df_b = df_b.dropna(subset=["vb"])
+            m = pd.merge_asof(df_a[["_dt", "va"]], df_b[["_dt", "vb"]], on="_dt", direction="backward").dropna()
+            m["v"] = m["va"] - m["vb"]
+        elif transform == "diff_bps":
+            m = pd.merge_asof(df_a[["_dt", "value_latest"]], df_b[["_dt", "value_latest"]], on="_dt", direction="backward", suffixes=("_a", "_b")).dropna()
+            m["v"] = (m["value_latest_a"] - m["value_latest_b"]) * 100.0
+        elif transform == "import_cover":
+            m = pd.merge_asof(df_a[["_dt", "value_latest"]], df_b[["_dt", "value_latest"]], on="_dt", direction="backward", suffixes=("_res", "_imp")).dropna()
+            m = m[m["value_latest_imp"] > 0]
+            m["v"] = m["value_latest_res"] / (m["value_latest_imp"] / 1000.0)
+        else:  # diff_asof
+            m = pd.merge_asof(df_a[["_dt", "value_latest"]], df_b[["_dt", "value_latest"]], on="_dt", direction="backward", suffixes=("_a", "_b")).dropna()
+            m["v"] = m["value_latest_a"] - m["value_latest_b"]
+        m = m[m["v"].map(lambda x: math.isfinite(float(x)))]
+        if m.empty:
+            return [], []
+        return [d.strftime("%Y-%m-%d") for d in m["_dt"]], [round(float(v), 4) for v in m["v"]]
+
     if table == "gold":
         rows = store.con.execute(
             """
@@ -513,10 +572,14 @@ def _compute_composite_zscore(
     series_map: dict[str, dict[str, list[Any]]],
 ) -> tuple[list[str], list[float]]:
     """
-    Build a monthly weighted Z-score series strictly across live constituents.
-    Uses rolling 60M window when available (else full expanding window with std > 0).
+    Build a weighted Z-score series strictly across live constituents.
+    Uses monthly month-end series when >= 3 monthly points exist; falls back to native
+    daily/weekly frequency when live constituents are high-frequency recent feeds so
+    no live consolidated indicator is dropped unnecessarily.
     """
-    frames: list[tuple[pd.Series, float, float]] = []
+    monthly_frames: list[tuple[pd.Series, float]] = []
+    native_frames: list[tuple[pd.Series, float]] = []
+
     for c in constituents:
         sid = c.get("standalone_id")
         if not sid or sid not in series_map:
@@ -524,31 +587,36 @@ def _compute_composite_zscore(
         s_obj = series_map[sid]
         dates = s_obj.get("dates") or []
         vals = s_obj.get("values") or []
-        if len(dates) < 3:
+        if len(dates) < 2:
             continue
-        s = pd.Series(vals, index=pd.to_datetime(dates))
-        # Resample to month-end last print for clean cross-frequency alignment
-        sm = s.resample("ME").last().dropna()
-        if len(sm) < 3:
+        s = pd.Series(vals, index=pd.to_datetime(dates)).sort_index()
+        s = s[~s.index.duplicated(keep="last")].dropna()
+        if len(s) < 2:
             continue
-        mu = float(sm.mean())
-        sd = float(sm.std(ddof=0))
-        if not math.isfinite(sd) or sd <= 1e-12:
-            continue
-        z = (sm - mu) / sd
         sign = -1.0 if c.get("inverted") else 1.0
         wt = max(1.0, float(c.get("weight") or 1.0))
-        frames.append((z * sign, wt, 1.0))
 
+        sm = s.resample("ME").last().dropna()
+        if len(sm) >= 3:
+            mu, sd = float(sm.mean()), float(sm.std(ddof=0))
+            if math.isfinite(sd) and sd > 1e-12:
+                monthly_frames.append((((sm - mu) / sd) * sign, wt))
+                continue
+
+        # Short-span daily/recent live series fallback
+        mu_n, sd_n = float(s.mean()), float(s.std(ddof=0))
+        if math.isfinite(sd_n) and sd_n > 1e-12:
+            native_frames.append((((s - mu_n) / sd_n) * sign, wt))
+
+    frames = monthly_frames if monthly_frames else native_frames
     if not frames:
         return [], []
 
-    # Union monthly index covering all available live constituents
     all_idx = sorted(set().union(*(f[0].index for f in frames)))
     idx = pd.DatetimeIndex(all_idx)
     num = pd.Series(0.0, index=idx)
     den = pd.Series(0.0, index=idx)
-    for z, wt, _ in frames:
+    for z, wt in frames:
         zf = z.reindex(idx).ffill()
         mask = zf.notna()
         num[mask] += zf[mask] * wt
@@ -558,7 +626,6 @@ def _compute_composite_zscore(
     comp = comp[comp.map(lambda x: math.isfinite(float(x)))]
     if comp.empty:
         return [], []
-    # Cap display window at 2000-01-01 onwards for multi-regime charts
     comp = comp[comp.index >= pd.Timestamp("2000-01-01")]
     if comp.empty:
         return [], []
